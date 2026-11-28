@@ -102,12 +102,7 @@ func (p *PostgresStore) GetByID(ctx context.Context, userID, id string) (JobPost
 		}
 		return JobPosting{}, fmt.Errorf("get job posting: %w", err)
 	}
-	return fromJoinedFields(
-		row.ID, row.UserID, row.CompanyID, row.CompanyName,
-		row.Source, row.ExternalID, row.Title, row.Location,
-		row.Description, row.ExternalUrl, row.TriageStatus,
-		row.PublishedAt, row.ImportedAt, row.CreatedAt, row.UpdatedAt,
-	), nil
+	return fromSQLCModel(row.JobPosting, row.CompanyName), nil
 }
 
 func (p *PostgresStore) GetByExternalID(ctx context.Context, userID, source, externalID string) (JobPosting, error) {
@@ -127,12 +122,7 @@ func (p *PostgresStore) GetByExternalID(ctx context.Context, userID, source, ext
 		}
 		return JobPosting{}, fmt.Errorf("get job posting by external id: %w", err)
 	}
-	return fromJoinedFields(
-		row.ID, row.UserID, row.CompanyID, row.CompanyName,
-		row.Source, row.ExternalID, row.Title, row.Location,
-		row.Description, row.ExternalUrl, row.TriageStatus,
-		row.PublishedAt, row.ImportedAt, row.CreatedAt, row.UpdatedAt,
-	), nil
+	return fromSQLCModel(row.JobPosting, row.CompanyName), nil
 }
 
 func (p *PostgresStore) ListByUser(ctx context.Context, userID string) ([]JobPosting, error) {
@@ -147,12 +137,7 @@ func (p *PostgresStore) ListByUser(ctx context.Context, userID string) ([]JobPos
 	}
 	out := make([]JobPosting, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, fromJoinedFields(
-			row.ID, row.UserID, row.CompanyID, row.CompanyName,
-			row.Source, row.ExternalID, row.Title, row.Location,
-			row.Description, row.ExternalUrl, row.TriageStatus,
-			row.PublishedAt, row.ImportedAt, row.CreatedAt, row.UpdatedAt,
-		))
+		out = append(out, fromSQLCModel(row.JobPosting, row.CompanyName))
 	}
 	return out, nil
 }
@@ -176,12 +161,7 @@ func (p *PostgresStore) ListByCompany(ctx context.Context, userID, companyID str
 	}
 	out := make([]JobPosting, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, fromJoinedFields(
-			row.ID, row.UserID, row.CompanyID, row.CompanyName,
-			row.Source, row.ExternalID, row.Title, row.Location,
-			row.Description, row.ExternalUrl, row.TriageStatus,
-			row.PublishedAt, row.ImportedAt, row.CreatedAt, row.UpdatedAt,
-		))
+		out = append(out, fromSQLCModel(row.JobPosting, row.CompanyName))
 	}
 	return out, nil
 }
@@ -235,45 +215,26 @@ func nullableTimestamptz(t *time.Time) pgtype.Timestamptz {
 }
 
 func fromSQLCModel(row sqlc.JobPosting, companyName string) JobPosting {
-	return fromJoinedFields(
-		row.ID, row.UserID, row.CompanyID, companyName,
-		row.Source, row.ExternalID, row.Title, row.Location,
-		row.Description, row.ExternalUrl, row.TriageStatus,
-		row.PublishedAt, row.ImportedAt, row.CreatedAt, row.UpdatedAt,
-	)
-}
-
-func fromJoinedFields(
-	id, userID, companyID pgtype.UUID,
-	companyName, source string,
-	externalID pgtype.Text,
-	title string,
-	location pgtype.Text,
-	description string,
-	externalURL pgtype.Text,
-	triageStatus string,
-	publishedAt, importedAt, createdAt, updatedAt pgtype.Timestamptz,
-) JobPosting {
 	var pub *time.Time
-	if publishedAt.Valid {
-		t := publishedAt.Time.UTC()
+	if row.PublishedAt.Valid {
+		t := row.PublishedAt.Time.UTC()
 		pub = &t
 	}
 	return JobPosting{
-		ID:           id.String(),
-		UserID:       userID.String(),
-		CompanyID:    companyID.String(),
+		ID:           row.ID.String(),
+		UserID:       row.UserID.String(),
+		CompanyID:    row.CompanyID.String(),
 		CompanyName:  companyName,
-		Source:       source,
-		ExternalID:   externalID.String,
-		Title:        title,
-		Location:     location.String,
-		Description:  description,
-		ExternalURL:  externalURL.String,
-		TriageStatus: TriageStatus(triageStatus),
+		Source:       row.Source,
+		ExternalID:   row.ExternalID.String,
+		Title:        row.Title,
+		Location:     row.Location.String,
+		Description:  row.Description,
+		ExternalURL:  row.ExternalUrl.String,
+		TriageStatus: TriageStatus(row.TriageStatus),
 		PublishedAt:  pub,
-		ImportedAt:   importedAt.Time.UTC(),
-		CreatedAt:    createdAt.Time.UTC(),
-		UpdatedAt:    updatedAt.Time.UTC(),
+		ImportedAt:   row.ImportedAt.Time.UTC(),
+		CreatedAt:    row.CreatedAt.Time.UTC(),
+		UpdatedAt:    row.UpdatedAt.Time.UTC(),
 	}
 }

@@ -76,14 +76,18 @@ func (h *searchHandlers) importPosting(c *echo.Context) error {
 
 	res, err := h.postings.ImportExternal(c.Request().Context(), user.ID, externalID)
 	if err != nil {
+		msg := mapJobSourceError(err)
 		if isHTMXRequest(c) {
 			return render(c, http.StatusUnprocessableEntity, views.ImportActionButton(
 				externalID,
 				csrfTokenFromContext(c),
-				mapJobSourceError(err),
+				msg,
 			))
 		}
-		return redirect(c, "/search")
+		return render(c, http.StatusUnprocessableEntity, views.SearchPage(user, views.SearchViewModel{
+			Error:     msg,
+			CSRFToken: csrfTokenFromContext(c),
+		}))
 	}
 
 	if isHTMXRequest(c) {

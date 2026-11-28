@@ -311,6 +311,21 @@ func TestSearch_RequiresAuthQueriesJobSourceViaHTMXAndImportsIdempotently(t *tes
 	if strings.Contains(bobSearchRec.Body.String(), "Imported") {
 		t.Errorf("Bob must not see Alice's Imported badge")
 	}
+
+	// Non-HTMX import error renders SearchPage with 422 and accessible role="alert" instead of silently redirecting
+	missingImportForm := url.Values{
+		"external_id": {"does-not-exist"},
+		"_csrf":       {csrfToken},
+	}
+	missingImportReq := httptest.NewRequest(http.MethodPost, "/search/import", strings.NewReader(missingImportForm.Encode()))
+	missingImportReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	missingImportReq.AddCookie(csrfCookie)
+	missingImportReq.AddCookie(aliceCookie)
+	missingImportRec := httptest.NewRecorder()
+	e.ServeHTTP(missingImportRec, missingImportReq)
+	if missingImportRec.Code != http.StatusUnprocessableEntity || !strings.Contains(missingImportRec.Body.String(), `role="alert"`) {
+		t.Errorf("expected 422 with role=alert on non-HTMX import error, got %d", missingImportRec.Code)
+	}
 }
 
 func TestJobPostings_ManualEntryDetailCompanyListingAndIsolation(t *testing.T) {

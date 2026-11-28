@@ -70,21 +70,8 @@ func (q *Queries) CreateManualJobPosting(ctx context.Context, arg CreateManualJo
 
 const getJobPostingByExternalID = `-- name: GetJobPostingByExternalID :one
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at,
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1 AND jp.source = $2 AND jp.external_id = $3
@@ -97,63 +84,37 @@ type GetJobPostingByExternalIDParams struct {
 }
 
 type GetJobPostingByExternalIDRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	UserID       pgtype.UUID        `json:"user_id"`
-	CompanyID    pgtype.UUID        `json:"company_id"`
-	CompanyName  string             `json:"company_name"`
-	Source       string             `json:"source"`
-	ExternalID   pgtype.Text        `json:"external_id"`
-	Title        string             `json:"title"`
-	Location     pgtype.Text        `json:"location"`
-	Description  string             `json:"description"`
-	ExternalUrl  pgtype.Text        `json:"external_url"`
-	TriageStatus string             `json:"triage_status"`
-	PublishedAt  pgtype.Timestamptz `json:"published_at"`
-	ImportedAt   pgtype.Timestamptz `json:"imported_at"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
 }
 
 func (q *Queries) GetJobPostingByExternalID(ctx context.Context, arg GetJobPostingByExternalIDParams) (GetJobPostingByExternalIDRow, error) {
 	row := q.db.QueryRow(ctx, getJobPostingByExternalID, arg.UserID, arg.Source, arg.ExternalID)
 	var i GetJobPostingByExternalIDRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.CompanyID,
+		&i.JobPosting.ID,
+		&i.JobPosting.UserID,
+		&i.JobPosting.CompanyID,
+		&i.JobPosting.Source,
+		&i.JobPosting.ExternalID,
+		&i.JobPosting.Title,
+		&i.JobPosting.Location,
+		&i.JobPosting.Description,
+		&i.JobPosting.ExternalUrl,
+		&i.JobPosting.TriageStatus,
+		&i.JobPosting.PublishedAt,
+		&i.JobPosting.ImportedAt,
+		&i.JobPosting.CreatedAt,
+		&i.JobPosting.UpdatedAt,
 		&i.CompanyName,
-		&i.Source,
-		&i.ExternalID,
-		&i.Title,
-		&i.Location,
-		&i.Description,
-		&i.ExternalUrl,
-		&i.TriageStatus,
-		&i.PublishedAt,
-		&i.ImportedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getJobPostingByID = `-- name: GetJobPostingByID :one
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at,
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.id = $1 AND jp.user_id = $2
@@ -165,42 +126,29 @@ type GetJobPostingByIDParams struct {
 }
 
 type GetJobPostingByIDRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	UserID       pgtype.UUID        `json:"user_id"`
-	CompanyID    pgtype.UUID        `json:"company_id"`
-	CompanyName  string             `json:"company_name"`
-	Source       string             `json:"source"`
-	ExternalID   pgtype.Text        `json:"external_id"`
-	Title        string             `json:"title"`
-	Location     pgtype.Text        `json:"location"`
-	Description  string             `json:"description"`
-	ExternalUrl  pgtype.Text        `json:"external_url"`
-	TriageStatus string             `json:"triage_status"`
-	PublishedAt  pgtype.Timestamptz `json:"published_at"`
-	ImportedAt   pgtype.Timestamptz `json:"imported_at"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
 }
 
 func (q *Queries) GetJobPostingByID(ctx context.Context, arg GetJobPostingByIDParams) (GetJobPostingByIDRow, error) {
 	row := q.db.QueryRow(ctx, getJobPostingByID, arg.ID, arg.UserID)
 	var i GetJobPostingByIDRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.CompanyID,
+		&i.JobPosting.ID,
+		&i.JobPosting.UserID,
+		&i.JobPosting.CompanyID,
+		&i.JobPosting.Source,
+		&i.JobPosting.ExternalID,
+		&i.JobPosting.Title,
+		&i.JobPosting.Location,
+		&i.JobPosting.Description,
+		&i.JobPosting.ExternalUrl,
+		&i.JobPosting.TriageStatus,
+		&i.JobPosting.PublishedAt,
+		&i.JobPosting.ImportedAt,
+		&i.JobPosting.CreatedAt,
+		&i.JobPosting.UpdatedAt,
 		&i.CompanyName,
-		&i.Source,
-		&i.ExternalID,
-		&i.Title,
-		&i.Location,
-		&i.Description,
-		&i.ExternalUrl,
-		&i.TriageStatus,
-		&i.PublishedAt,
-		&i.ImportedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -308,21 +256,8 @@ func (q *Queries) ListImportedExternalIDs(ctx context.Context, arg ListImportedE
 
 const listJobPostingsByCompany = `-- name: ListJobPostingsByCompany :many
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at,
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1 AND jp.company_id = $2
@@ -335,21 +270,8 @@ type ListJobPostingsByCompanyParams struct {
 }
 
 type ListJobPostingsByCompanyRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	UserID       pgtype.UUID        `json:"user_id"`
-	CompanyID    pgtype.UUID        `json:"company_id"`
-	CompanyName  string             `json:"company_name"`
-	Source       string             `json:"source"`
-	ExternalID   pgtype.Text        `json:"external_id"`
-	Title        string             `json:"title"`
-	Location     pgtype.Text        `json:"location"`
-	Description  string             `json:"description"`
-	ExternalUrl  pgtype.Text        `json:"external_url"`
-	TriageStatus string             `json:"triage_status"`
-	PublishedAt  pgtype.Timestamptz `json:"published_at"`
-	ImportedAt   pgtype.Timestamptz `json:"imported_at"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
 }
 
 func (q *Queries) ListJobPostingsByCompany(ctx context.Context, arg ListJobPostingsByCompanyParams) ([]ListJobPostingsByCompanyRow, error) {
@@ -362,21 +284,21 @@ func (q *Queries) ListJobPostingsByCompany(ctx context.Context, arg ListJobPosti
 	for rows.Next() {
 		var i ListJobPostingsByCompanyRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.CompanyID,
+			&i.JobPosting.ID,
+			&i.JobPosting.UserID,
+			&i.JobPosting.CompanyID,
+			&i.JobPosting.Source,
+			&i.JobPosting.ExternalID,
+			&i.JobPosting.Title,
+			&i.JobPosting.Location,
+			&i.JobPosting.Description,
+			&i.JobPosting.ExternalUrl,
+			&i.JobPosting.TriageStatus,
+			&i.JobPosting.PublishedAt,
+			&i.JobPosting.ImportedAt,
+			&i.JobPosting.CreatedAt,
+			&i.JobPosting.UpdatedAt,
 			&i.CompanyName,
-			&i.Source,
-			&i.ExternalID,
-			&i.Title,
-			&i.Location,
-			&i.Description,
-			&i.ExternalUrl,
-			&i.TriageStatus,
-			&i.PublishedAt,
-			&i.ImportedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -390,21 +312,8 @@ func (q *Queries) ListJobPostingsByCompany(ctx context.Context, arg ListJobPosti
 
 const listJobPostingsByUser = `-- name: ListJobPostingsByUser :many
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at,
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1
@@ -412,21 +321,8 @@ ORDER BY jp.imported_at DESC, jp.id DESC
 `
 
 type ListJobPostingsByUserRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	UserID       pgtype.UUID        `json:"user_id"`
-	CompanyID    pgtype.UUID        `json:"company_id"`
-	CompanyName  string             `json:"company_name"`
-	Source       string             `json:"source"`
-	ExternalID   pgtype.Text        `json:"external_id"`
-	Title        string             `json:"title"`
-	Location     pgtype.Text        `json:"location"`
-	Description  string             `json:"description"`
-	ExternalUrl  pgtype.Text        `json:"external_url"`
-	TriageStatus string             `json:"triage_status"`
-	PublishedAt  pgtype.Timestamptz `json:"published_at"`
-	ImportedAt   pgtype.Timestamptz `json:"imported_at"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
 }
 
 func (q *Queries) ListJobPostingsByUser(ctx context.Context, userID pgtype.UUID) ([]ListJobPostingsByUserRow, error) {
@@ -439,21 +335,21 @@ func (q *Queries) ListJobPostingsByUser(ctx context.Context, userID pgtype.UUID)
 	for rows.Next() {
 		var i ListJobPostingsByUserRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.CompanyID,
+			&i.JobPosting.ID,
+			&i.JobPosting.UserID,
+			&i.JobPosting.CompanyID,
+			&i.JobPosting.Source,
+			&i.JobPosting.ExternalID,
+			&i.JobPosting.Title,
+			&i.JobPosting.Location,
+			&i.JobPosting.Description,
+			&i.JobPosting.ExternalUrl,
+			&i.JobPosting.TriageStatus,
+			&i.JobPosting.PublishedAt,
+			&i.JobPosting.ImportedAt,
+			&i.JobPosting.CreatedAt,
+			&i.JobPosting.UpdatedAt,
 			&i.CompanyName,
-			&i.Source,
-			&i.ExternalID,
-			&i.Title,
-			&i.Location,
-			&i.Description,
-			&i.ExternalUrl,
-			&i.TriageStatus,
-			&i.PublishedAt,
-			&i.ImportedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

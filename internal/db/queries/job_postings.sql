@@ -33,63 +33,24 @@ RETURNING id, user_id, company_id, source, external_id, title, location, descrip
 
 -- name: GetJobPostingByID :one
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    sqlc.embed(jp),
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.id = $1 AND jp.user_id = $2;
 
 -- name: GetJobPostingByExternalID :one
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    sqlc.embed(jp),
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1 AND jp.source = $2 AND jp.external_id = $3;
 
 -- name: ListJobPostingsByUser :many
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    sqlc.embed(jp),
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1
@@ -97,21 +58,8 @@ ORDER BY jp.imported_at DESC, jp.id DESC;
 
 -- name: ListJobPostingsByCompany :many
 SELECT
-    jp.id,
-    jp.user_id,
-    jp.company_id,
-    c.name AS company_name,
-    jp.source,
-    jp.external_id,
-    jp.title,
-    jp.location,
-    jp.description,
-    jp.external_url,
-    jp.triage_status,
-    jp.published_at,
-    jp.imported_at,
-    jp.created_at,
-    jp.updated_at
+    sqlc.embed(jp),
+    c.name AS company_name
 FROM job_postings jp
 JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
 WHERE jp.user_id = $1 AND jp.company_id = $2

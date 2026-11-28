@@ -151,6 +151,11 @@ progress.loading-spinner.loading-spinner-sm:indeterminate {
   --thickness: 2px;
 }
 
+progress.loading-spinner.loading-spinner-on-dark:indeterminate {
+  --spinner-color: #ffffff;
+  --track-color: rgba(255, 255, 255, 0.3);
+}
+
 @supports (background-clip: border-area) {
   progress.loading-spinner:indeterminate {
     background-clip: border-area;

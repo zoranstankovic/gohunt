@@ -1,7 +1,6 @@
 package views
 
 import (
-	"fmt"
 	"net/url"
 	"strconv"
 
@@ -248,7 +247,7 @@ templ SearchResults(vm SearchViewModel) {
 											rel="noopener noreferrer"
 											class="text-xs font-medium text-emerald-700 hover:underline"
 										>
-											View original listing ↗
+											View original Job Posting ↗
 										</a>
 									</div>
 								}
@@ -319,7 +318,9 @@ templ ImportActionButton(externalID string, csrfToken string, errMsg string) {
 			class="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
 		>
 			<span>Import</span>
-			<progress aria-label="Importing Job Posting" class="htmx-indicator loading-spinner loading-spinner-sm"></progress>
+			<span class="htmx-indicator items-center">
+				<progress aria-label="Importing Job Posting" class="loading-spinner loading-spinner-sm loading-spinner-on-dark"></progress>
+			</span>
 		</button>
 		if errMsg != "" {
 			<p role="alert" class="text-xs text-red-700">{ errMsg }</p>
@@ -340,26 +341,4 @@ templ ImportActionImported(postingID string) {
 			View posting
 		</a>
 	</div>
-}
-
-func formatSourceLabel(source string) string {
-	switch source {
-	case "arbeitsagentur":
-		return "Agentur für Arbeit"
-	case jobposting.SourceManual:
-		return "Manual"
-	default:
-		return fmt.Sprintf("%s", source)
-	}
-}
-
-func triageBadgeClass(status jobposting.TriageStatus) string {
-	switch status {
-	case jobposting.StatusSaved:
-		return "inline-flex shrink-0 items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
-	case jobposting.StatusDismissed:
-		return "inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500"
-	default:
-		return "inline-flex shrink-0 items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700"
-	}
 }
