@@ -1,0 +1,48 @@
+{
+  "stellenangebotsart": "ARBEIT",
+  "stellenangebotsTitel": "Java Softwareentwickler (m/w/d)",
+  "quereinstiegGeeignet": false,
+  "stellenangebotsBeschreibung": "## Entwickle mit uns gemeinsam Software für moderne Retail-Plattformen\n\nAls Java Softwareentwickler (m/w/d) in Berlin entwickelst du skalierbare Backend- und Cloud-Dienste.\n\n## Das bringst du mit\n- Fundierte Kenntnisse in modernen Java-Technologien\n- Erfahrung mit REST, gRPC und automatisierten Tests",
+  "arbeitszeitSchichtNachtWochenende": false,
+  "arbeitszeitTeilzeitAbend": false,
+  "arbeitszeitTeilzeitNachmittag": false,
+  "arbeitszeitTeilzeitVormittag": false,
+  "arbeitszeitTeilzeitFlexibel": false,
+  "arbeitszeitVollzeit": false,
+  "eintrittszeitraum": {
+    "von": "2026-11-26"
+  },
+  "verguetungsangabe": "KEINE_ANGABEN",
+  "vertragsdauer": "KEINE_ANGABE",
+  "istGeringfuegigeBeschaeftigung": false,
+  "istBehinderungGefordert": false,
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "plz": "10178",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      },
+      "breite": 52.5210906,
+      "laenge": 13.4099785
+    }
+  ],
+  "homeofficemoeglich": true,
+  "homeofficetyp": "NACH_VEREINBARUNG",
+  "chiffrenummer": "267284",
+  "istPrivateArbeitsvermittlung": false,
+  "istArbeitnehmerUeberlassung": false,
+  "veroeffentlichungszeitraum": {
+    "von": "2026-11-26"
+  },
+  "datumErsteVeroeffentlichung": "2026-11-26",
+  "aenderungsdatum": "2026-11-26T07:06:51.457",
+  "externeURL": "https://jobs.partner.example/jobsuche/p267284?utm_source=arbeitsagentur",
+  "istBetreut": false,
+  "hauptberuf": "Anwendungsprogrammierer/in",
+  "firma": "Example Retail Solutions GmbH",
+  "allianzpartnerUrl": "www.partner.example",
+  "allianzpartnerName": "Partner GmbH",
+  "referenznummer": "13644-267284-S"
+}

@@ -143,19 +143,9 @@ func (c *Client) Search(ctx context.Context, params jobsource.SearchParams) (job
 		return jobsource.SearchResult{}, fmt.Errorf("%w: decode search response: %v", jobsource.ErrInvalidResponse, err)
 	}
 
-	postings := make([]jobsource.ExternalPostingSummary, 0, len(payload.Stellenangebote))
-	for _, item := range payload.Stellenangebote {
-		refnr := strings.TrimSpace(item.RefNr)
-		postings = append(postings, jobsource.ExternalPostingSummary{
-			ExternalID:           refnr,
-			Source:               SourceName,
-			Title:                firstNonEmpty(item.Titel, item.Beruf),
-			CompanyName:          strings.TrimSpace(item.Arbeitgeber),
-			ExternalEmployerHash: firstNonEmpty(item.KundennummerHash, item.ArbeitgeberHash),
-			Location:             formatLocation(item.Arbeitsort),
-			ExternalURL:          resolveExternalURL(refnr, item.ExterneURL),
-			PublishedAt:          parseDate(item.AktuelleVeroeffentlichungsdatum),
-		})
+	postings := make([]jobsource.ExternalPostingSummary, 0, len(payload.Ergebnisliste))
+	for _, item := range payload.Ergebnisliste {
+		postings = append(postings, toSummary(item, ""))
 	}
 
 	resPage := payload.Page
@@ -175,7 +165,7 @@ func (c *Client) Search(ctx context.Context, params jobsource.SearchParams) (job
 	}, nil
 }
 
-// GetDetails fetches full details for a Job Posting by its external reference number (refnr).
+// GetDetails fetches full details for a Job Posting by its external reference number (referenznummer).
 func (c *Client) GetDetails(ctx context.Context, externalID string) (jobsource.ExternalPostingDetail, error) {
 	refnr := strings.TrimSpace(externalID)
 	if refnr == "" {
@@ -195,30 +185,9 @@ func (c *Client) GetDetails(ctx context.Context, externalID string) (jobsource.E
 		return jobsource.ExternalPostingDetail{}, fmt.Errorf("%w: decode posting details response: %v", jobsource.ErrInvalidResponse, err)
 	}
 
-	resolvedRefNr := firstNonEmpty(payload.Referenznummer, refnr)
-
-	var location string
-	for _, loc := range payload.Arbeitsorte {
-		if formatted := formatDetailLocation(loc); formatted != "" {
-			location = formatted
-			break
-		}
-	}
-
-	publishedRaw := firstNonEmpty(payload.AktuelleVeroeffentlichungsdatum, payload.Veroeffentlichungszeitraum.Von)
-
 	return jobsource.ExternalPostingDetail{
-		ExternalPostingSummary: jobsource.ExternalPostingSummary{
-			ExternalID:           resolvedRefNr,
-			Source:               SourceName,
-			Title:                firstNonEmpty(payload.StellenangebotsTitel, payload.Titel, payload.Hauptberuf),
-			CompanyName:          strings.TrimSpace(payload.Arbeitgeber),
-			ExternalEmployerHash: firstNonEmpty(payload.ArbeitgeberKundennummerHash, payload.ArbeitgeberHash, payload.KundennummerHash),
-			Location:             location,
-			ExternalURL:          resolveExternalURL(resolvedRefNr, payload.ExterneURL, payload.AllianzpartnerURL),
-			PublishedAt:          parseDate(publishedRaw),
-		},
-		Description: firstNonEmpty(payload.Stellenbeschreibung, payload.StellenangebotsBeschreibung),
+		ExternalPostingSummary: toSummary(payload.apiPosting, refnr),
+		Description:            strings.TrimSpace(payload.StellenangebotsBeschreibung),
 	}, nil
 }
 
@@ -291,72 +260,77 @@ func mapStatusError(statusCode int, body []byte) error {
 }
 
 type searchResponse struct {
-	Stellenangebote []searchPosting `json:"stellenangebote"`
-	MaxErgebnisse   int             `json:"maxErgebnisse"`
-	Page            int             `json:"page"`
-	Size            int             `json:"size"`
+	Ergebnisliste []apiPosting `json:"ergebnisliste"`
+	MaxErgebnisse int          `json:"maxErgebnisse"`
+	Page          int          `json:"page"`
+	Size          int          `json:"size"`
 }
 
-type searchPosting struct {
-	Beruf                           string      `json:"beruf"`
-	Titel                           string      `json:"titel"`
-	RefNr                           string      `json:"refnr"`
-	Arbeitsort                      apiLocation `json:"arbeitsort"`
-	Arbeitgeber                     string      `json:"arbeitgeber"`
-	AktuelleVeroeffentlichungsdatum string      `json:"aktuelleVeroeffentlichungsdatum"`
-	KundennummerHash                string      `json:"kundennummerHash"`
-	ArbeitgeberHash                 string      `json:"arbeitgeberHash"`
-	ExterneURL                      string      `json:"externeUrl"`
+type postingDetailsResponse struct {
+	apiPosting
+	StellenangebotsBeschreibung string `json:"stellenangebotsBeschreibung"`
 }
 
-type apiLocation struct {
+type apiPosting struct {
+	Referenznummer              string               `json:"referenznummer"`
+	StellenangebotsTitel        string               `json:"stellenangebotsTitel"`
+	Hauptberuf                  string               `json:"hauptberuf"`
+	Firma                       string               `json:"firma"`
+	ArbeitgeberKundennummerHash string               `json:"arbeitgeberKundennummerHash"`
+	Stellenlokationen           []apiPostingLocation `json:"stellenlokationen"`
+	Veroeffentlichungszeitraum  dateRange            `json:"veroeffentlichungszeitraum"`
+	DatumErsteVeroeffentlichung string               `json:"datumErsteVeroeffentlichung"`
+	ExterneURL                  string               `json:"externeURL"`
+}
+
+type apiPostingLocation struct {
+	Adresse *apiAddress `json:"adresse"`
+}
+
+type apiAddress struct {
 	PLZ    string `json:"plz"`
 	Ort    string `json:"ort"`
 	Region string `json:"region"`
 	Land   string `json:"land"`
 }
 
-type postingDetailsResponse struct {
-	Referenznummer                  string               `json:"referenznummer"`
-	StellenangebotsTitel            string               `json:"stellenangebotsTitel"`
-	Titel                           string               `json:"titel"`
-	Hauptberuf                      string               `json:"hauptberuf"`
-	Stellenbeschreibung             string               `json:"stellenbeschreibung"`
-	StellenangebotsBeschreibung     string               `json:"stellenangebotsBeschreibung"`
-	Arbeitgeber                     string               `json:"arbeitgeber"`
-	ArbeitgeberKundennummerHash     string               `json:"arbeitgeberKundennummerHash"`
-	ArbeitgeberHash                 string               `json:"arbeitgeberHash"`
-	KundennummerHash                string               `json:"kundennummerHash"`
-	Arbeitsorte                     []detailLocationItem `json:"arbeitsorte"`
-	AktuelleVeroeffentlichungsdatum string               `json:"aktuelleVeroeffentlichungsdatum"`
-	Veroeffentlichungszeitraum      dateRange            `json:"veroeffentlichungszeitraum"`
-	ExterneURL                      string               `json:"externeUrl"`
-	AllianzpartnerURL               string               `json:"allianzpartnerUrl"`
-}
-
-type detailLocationItem struct {
-	Adresse *apiLocation `json:"adresse"`
-	apiLocation
-}
-
 type dateRange struct {
 	Von string `json:"von"`
 }
 
-func formatDetailLocation(item detailLocationItem) string {
-	if item.Adresse != nil {
-		if formatted := formatLocation(*item.Adresse); formatted != "" {
+func toSummary(p apiPosting, fallbackRefNr string) jobsource.ExternalPostingSummary {
+	refnr := firstNonEmpty(p.Referenznummer, fallbackRefNr)
+	publishedRaw := firstNonEmpty(p.Veroeffentlichungszeitraum.Von, p.DatumErsteVeroeffentlichung)
+
+	return jobsource.ExternalPostingSummary{
+		ExternalID:           refnr,
+		Source:               SourceName,
+		Title:                firstNonEmpty(p.StellenangebotsTitel, p.Hauptberuf),
+		CompanyName:          strings.TrimSpace(p.Firma),
+		ExternalEmployerHash: strings.TrimSpace(p.ArbeitgeberKundennummerHash),
+		Location:             formatFirstLocation(p.Stellenlokationen),
+		ExternalURL:          resolveExternalURL(refnr, p.ExterneURL),
+		PublishedAt:          parseDate(publishedRaw),
+	}
+}
+
+func formatFirstLocation(locations []apiPostingLocation) string {
+	for _, loc := range locations {
+		if loc.Adresse == nil {
+			continue
+		}
+		if formatted := formatAddress(*loc.Adresse); formatted != "" {
 			return formatted
 		}
 	}
-	return formatLocation(item.apiLocation)
+	return ""
 }
 
-func formatLocation(loc apiLocation) string {
-	plz := strings.TrimSpace(loc.PLZ)
-	ort := strings.TrimSpace(loc.Ort)
-	region := strings.TrimSpace(loc.Region)
-	land := strings.TrimSpace(loc.Land)
+func formatAddress(addr apiAddress) string {
+	plz := strings.TrimSpace(addr.PLZ)
+	ort := strings.TrimSpace(addr.Ort)
+	region := strings.TrimSpace(addr.Region)
+	land := strings.TrimSpace(addr.Land)
 
 	switch {
 	case plz != "" && ort != "":

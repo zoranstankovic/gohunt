@@ -1,3 +1,5 @@
 {
-  "maxErgebnisse": 0
+  "maxErgebnisse": 0,
+  "page": 1,
+  "size": 25
 }

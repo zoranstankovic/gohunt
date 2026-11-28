@@ -1,0 +1,39 @@
+{
+  "stellenangebotsart": "ARBEIT",
+  "stellenangebotsTitel": "Backend-Softwareentwickler Python (m/w/d)",
+  "stellenangebotsBeschreibung": "**API-Entwicklung | Python | FastAPI | Backend | MariaDB | Tests**\n\nEntwickle mit uns die zentrale API-Plattform hinter unseren digitalen Serviceangeboten weiter.\n\n**Aufgaben**\n- Entwicklung der Geschäftslogik mit Python und FastAPI\n- Betrieb containerisierter Anwendungen auf AWS",
+  "arbeitszeitVollzeit": true,
+  "eintrittszeitraum": {
+    "von": "2026-11-24"
+  },
+  "verguetungsangabe": "KEINE_ANGABEN",
+  "vertragsdauer": "UNBEFRISTET",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Musterstr.",
+        "hausnummer": "17 a",
+        "plz": "10115",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      },
+      "breite": 52.531859778,
+      "laenge": 13.389898293
+    }
+  ],
+  "homeofficemoeglich": true,
+  "homeofficetyp": "NACH_VEREINBARUNG",
+  "veroeffentlichungszeitraum": {
+    "von": "2026-11-24"
+  },
+  "datumErsteVeroeffentlichung": "2026-11-24",
+  "aenderungsdatum": "2026-11-24T15:53:53.336",
+  "istBetreut": false,
+  "hauptberuf": "Softwareentwickler/in",
+  "firma": "Nordlicht Energie GmbH",
+  "arbeitgeberKundennummerHash": "anonHashDirectEmployer001=",
+  "allianzpartnerUrl": "http://www.arbeitsagentur.de",
+  "allianzpartnerName": "arbeitsagentur.de",
+  "referenznummer": "10001-1004064225-S"
+}

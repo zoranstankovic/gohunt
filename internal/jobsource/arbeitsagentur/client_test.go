@@ -27,7 +27,7 @@ func loadFixture(t *testing.T, name string) []byte {
 }
 
 func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
-	fixture := loadFixture(t, "search_success.json")
+	fixture := loadFixture(t, "search_page1.json")
 
 	var gotMethod, gotPath, gotAPIKey, gotAccept string
 	var gotQuery map[string]string
@@ -59,13 +59,13 @@ func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
 	includeTemp := false
 	publishedDays := 14
 	res, err := src.Search(context.Background(), jobsource.SearchParams{
-		Query:             "Go Backend",
+		Query:             "Softwareentwickler",
 		Location:          "Berlin",
 		RadiusKm:          25,
 		IncludeTempAgency: &includeTemp,
 		PublishedDaysAgo:  &publishedDays,
-		Page:              2,
-		PageSize:          10,
+		Page:              1,
+		PageSize:          2,
 	})
 	if err != nil {
 		t.Fatalf("Search failed: %v", err)
@@ -85,13 +85,13 @@ func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
 	}
 
 	expectedQuery := map[string]string{
-		"was":                 "Go Backend",
+		"was":                 "Softwareentwickler",
 		"wo":                  "Berlin",
 		"umkreis":             "25",
 		"zeitarbeit":          "false",
 		"veroeffentlichtseit": "14",
-		"page":                "2",
-		"size":                "10",
+		"page":                "1",
+		"size":                "2",
 	}
 	for k, want := range expectedQuery {
 		if gotQuery[k] != want {
@@ -99,50 +99,60 @@ func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
 		}
 	}
 
-	if res.TotalCount != 42 || res.Page != 2 || res.PageSize != 10 {
+	if res.TotalCount != 70 || res.Page != 1 || res.PageSize != 2 {
 		t.Fatalf("unexpected pagination metadata: %+v", res)
 	}
 	if len(res.Postings) != 2 {
 		t.Fatalf("expected 2 postings, got %d", len(res.Postings))
 	}
 
+	// First posting is an external partner posting (externeURL present, no arbeitgeberKundennummerHash).
 	first := res.Postings[0]
-	wantDate1 := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
-	if first.ExternalID != "10000-1198161769-S" {
+	wantDate1 := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	if first.ExternalID != "13644-267284-S" {
 		t.Errorf("first.ExternalID: got %q", first.ExternalID)
 	}
 	if first.Source != "arbeitsagentur" {
 		t.Errorf("first.Source: got %q", first.Source)
 	}
-	if first.Title != "Senior Go Backend Engineer (m/w/d)" {
+	if first.Title != "Java Softwareentwickler (m/w/d)" {
 		t.Errorf("first.Title: got %q", first.Title)
 	}
-	if first.CompanyName != "Acme Cloud GmbH" {
+	if first.CompanyName != "Example Retail Solutions GmbH" {
 		t.Errorf("first.CompanyName: got %q", first.CompanyName)
 	}
-	if first.ExternalEmployerHash != "emp-hash-acme-001" {
-		t.Errorf("first.ExternalEmployerHash: got %q", first.ExternalEmployerHash)
+	if first.ExternalEmployerHash != "" {
+		t.Errorf("first.ExternalEmployerHash: want empty, got %q", first.ExternalEmployerHash)
 	}
-	if first.Location != "10115 Berlin" {
-		t.Errorf("first.Location: want %q, got %q", "10115 Berlin", first.Location)
+	if first.Location != "10178 Berlin" {
+		t.Errorf("first.Location: want %q, got %q", "10178 Berlin", first.Location)
 	}
-	if first.ExternalURL != "https://careers.acme.example/jobs/go-backend" {
+	if first.ExternalURL != "https://jobs.partner.example/jobsuche/p267284?utm_source=arbeitsagentur" {
 		t.Errorf("first.ExternalURL: got %q", first.ExternalURL)
 	}
 	if first.PublishedAt == nil || !first.PublishedAt.Equal(wantDate1) {
 		t.Errorf("first.PublishedAt: want %v, got %v", wantDate1, first.PublishedAt)
 	}
 
-	// Second posting falls back to beruf when titel is blank, and builds canonical URL when externeUrl is empty.
+	// Second posting is a direct BA posting (arbeitgeberKundennummerHash present, canonical detail URL fallback).
 	second := res.Postings[1]
-	wantDate2 := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
-	if second.Title != "Fachinformatiker/in - Anwendungsentwicklung" {
-		t.Errorf("second.Title fallback: got %q", second.Title)
+	wantDate2 := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	if second.ExternalID != "10001-1004064225-S" {
+		t.Errorf("second.ExternalID: got %q", second.ExternalID)
 	}
-	if second.Location != "München" {
-		t.Errorf("second.Location: want %q, got %q", "München", second.Location)
+	if second.Title != "Backend-Softwareentwickler Python (m/w/d)" {
+		t.Errorf("second.Title: got %q", second.Title)
 	}
-	if second.ExternalURL != "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1002716922-S" {
+	if second.CompanyName != "Nordlicht Energie GmbH" {
+		t.Errorf("second.CompanyName: got %q", second.CompanyName)
+	}
+	if second.ExternalEmployerHash != "anonHashDirectEmployer001=" {
+		t.Errorf("second.ExternalEmployerHash: got %q", second.ExternalEmployerHash)
+	}
+	if second.Location != "10115 Berlin" {
+		t.Errorf("second.Location: want %q, got %q", "10115 Berlin", second.Location)
+	}
+	if second.ExternalURL != "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1004064225-S" {
 		t.Errorf("second.ExternalURL fallback: got %q", second.ExternalURL)
 	}
 	if second.PublishedAt == nil || !second.PublishedAt.Equal(wantDate2) {
@@ -151,7 +161,8 @@ func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
 }
 
 func TestClient_Search_PaginationAndDefaults(t *testing.T) {
-	page1Fixture := loadFixture(t, "search_success.json")
+	page1Fixture := loadFixture(t, "search_page1.json")
+	page2Fixture := loadFixture(t, "search_page2.json")
 	emptyFixture := loadFixture(t, "search_empty.json")
 
 	var requestedQueries []map[string]string
@@ -164,11 +175,14 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		if q["page"] == "3" {
+		switch {
+		case q["was"] == "nonexistent":
 			_, _ = w.Write(emptyFixture)
-			return
+		case q["page"] == "2":
+			_, _ = w.Write(page2Fixture)
+		default:
+			_, _ = w.Write(page1Fixture)
 		}
-		_, _ = w.Write(page1Fixture)
 	}))
 	defer srv.Close()
 
@@ -183,7 +197,7 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first page Search failed: %v", err)
 	}
-	if len(firstPage.Postings) != 2 || firstPage.TotalCount != 42 || firstPage.Page != 2 || firstPage.PageSize != 10 {
+	if len(firstPage.Postings) != 2 || firstPage.TotalCount != 70 || firstPage.Page != 1 || firstPage.PageSize != 2 {
 		t.Fatalf("unexpected first page result: %+v", firstPage)
 	}
 
@@ -197,127 +211,152 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 		}
 	}
 
-	// Requesting a later empty page where response omits page/size preserves requested page=3, size=25,
-	// and explicitly passing PublishedDaysAgo=0 sends veroeffentlichtseit=0.
+	// Page 2 returns second slice of postings, falling back to hauptberuf when stellenangebotsTitel is blank,
+	// and formatting city-only location when PLZ is omitted.
+	secondPage, err := client.Search(context.Background(), jobsource.SearchParams{Page: 2, PageSize: 2})
+	if err != nil {
+		t.Fatalf("second page Search failed: %v", err)
+	}
+	if secondPage.Page != 2 || secondPage.PageSize != 2 || secondPage.TotalCount != 70 || len(secondPage.Postings) != 2 {
+		t.Fatalf("unexpected second page metadata: %+v", secondPage)
+	}
+	if secondPage.Postings[0].Title != "Softwareentwickler/in" {
+		t.Errorf("expected hauptberuf fallback title, got %q", secondPage.Postings[0].Title)
+	}
+	if secondPage.Postings[0].Location != "Berlin" {
+		t.Errorf("expected city-only location %q, got %q", "Berlin", secondPage.Postings[0].Location)
+	}
+	if secondPage.Postings[1].Location != "12163 Berlin" {
+		t.Errorf("expected PLZ+city location %q, got %q", "12163 Berlin", secondPage.Postings[1].Location)
+	}
+
+	// Empty live search response (no ergebnisliste field) + explicit PublishedDaysAgo=0 sends veroeffentlichtseit=0.
 	today := 0
 	emptyPage, err := client.Search(context.Background(), jobsource.SearchParams{
+		Query:            "nonexistent",
 		PublishedDaysAgo: &today,
-		Page:             3,
+		Page:             1,
 		PageSize:         25,
 	})
 	if err != nil {
 		t.Fatalf("empty page Search failed: %v", err)
 	}
-	if len(emptyPage.Postings) != 0 {
-		t.Errorf("expected 0 postings on empty page, got %d", len(emptyPage.Postings))
+	if len(emptyPage.Postings) != 0 || emptyPage.TotalCount != 0 || emptyPage.Page != 1 || emptyPage.PageSize != 25 {
+		t.Errorf("unexpected empty page result: %+v", emptyPage)
 	}
-	if emptyPage.Page != 3 || emptyPage.PageSize != 25 || emptyPage.TotalCount != 0 {
-		t.Errorf("expected preserved page=3, size=25, total=0, got %+v", emptyPage)
-	}
-	if requestedQueries[1]["page"] != "3" || requestedQueries[1]["size"] != "25" || requestedQueries[1]["veroeffentlichtseit"] != "0" {
-		t.Errorf("expected page=3&size=25&veroeffentlichtseit=0, got %v", requestedQueries[1])
+	if requestedQueries[2]["veroeffentlichtseit"] != "0" {
+		t.Errorf("expected veroeffentlichtseit=0, got %v", requestedQueries[2])
 	}
 }
 
-func TestClient_GetDetails_EncodesRefNrAndMapsDetail(t *testing.T) {
-	fixture := loadFixture(t, "jobdetails_success.json")
+func TestClient_GetDetails_DirectAndPartnerPostings(t *testing.T) {
+	directFixture := loadFixture(t, "jobdetails_direct.json")
+	partnerFixture := loadFixture(t, "jobdetails_partner.json")
 
-	var gotPath, gotAPIKey string
+	var gotPaths []string
+	var gotAPIKeys []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotAPIKey = r.Header.Get("X-API-Key")
+		gotPaths = append(gotPaths, r.URL.Path)
+		gotAPIKeys = append(gotAPIKeys, r.Header.Get("X-API-Key"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(fixture)
+		switch r.URL.Path {
+		case "/pc/v4/jobdetails/MTAwMDEtMTAwNDA2NDIyNS1T":
+			_, _ = w.Write(directFixture)
+		case "/pc/v4/jobdetails/MTM2NDQtMjY3Mjg0LVM=":
+			_, _ = w.Write(partnerFixture)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
 
 	client := arbeitsagentur.NewClient(
 		arbeitsagentur.WithBaseURL(srv.URL),
 		arbeitsagentur.WithHTTPClient(srv.Client()),
+		arbeitsagentur.WithRateLimit(rate.Inf, 1),
 	)
 
-	// Known-good Base64 of "10000-1198161769-S" is "MTAwMDAtMTE5ODE2MTc2OS1T".
-	detail, err := client.GetDetails(context.Background(), "10000-1198161769-S")
+	// 1. Direct BA posting: Base64("10001-1004064225-S") == "MTAwMDEtMTAwNDA2NDIyNS1T".
+	// Must ignore homepage-only allianzpartnerUrl ("http://www.arbeitsagentur.de") and use canonical detail URL.
+	direct, err := client.GetDetails(context.Background(), "10001-1004064225-S")
 	if err != nil {
-		t.Fatalf("GetDetails failed: %v", err)
+		t.Fatalf("GetDetails(direct) failed: %v", err)
 	}
 
-	if gotPath != "/pc/v4/jobdetails/MTAwMDAtMTE5ODE2MTc2OS1T" {
-		t.Errorf("expected path %q, got %q", "/pc/v4/jobdetails/MTAwMDAtMTE5ODE2MTc2OS1T", gotPath)
+	wantDirectDate := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	if direct.ExternalID != "10001-1004064225-S" {
+		t.Errorf("direct.ExternalID: got %q", direct.ExternalID)
 	}
-	if gotAPIKey != "jobboerse-jobsuche" {
-		t.Errorf("expected X-API-Key %q, got %q", "jobboerse-jobsuche", gotAPIKey)
+	if direct.Source != "arbeitsagentur" {
+		t.Errorf("direct.Source: got %q", direct.Source)
+	}
+	if direct.Title != "Backend-Softwareentwickler Python (m/w/d)" {
+		t.Errorf("direct.Title: got %q", direct.Title)
+	}
+	if direct.CompanyName != "Nordlicht Energie GmbH" {
+		t.Errorf("direct.CompanyName: got %q", direct.CompanyName)
+	}
+	if direct.ExternalEmployerHash != "anonHashDirectEmployer001=" {
+		t.Errorf("direct.ExternalEmployerHash: got %q", direct.ExternalEmployerHash)
+	}
+	if direct.Location != "10115 Berlin" {
+		t.Errorf("direct.Location: want %q, got %q", "10115 Berlin", direct.Location)
+	}
+	wantDirectDesc := "**API-Entwicklung | Python | FastAPI | Backend | MariaDB | Tests**\n\nEntwickle mit uns die zentrale API-Plattform hinter unseren digitalen Serviceangeboten weiter.\n\n**Aufgaben**\n- Entwicklung der Geschäftslogik mit Python und FastAPI\n- Betrieb containerisierter Anwendungen auf AWS"
+	if direct.Description != wantDirectDesc {
+		t.Errorf("direct.Description mismatch:\nwant: %q\ngot:  %q", wantDirectDesc, direct.Description)
+	}
+	if direct.ExternalURL != "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1004064225-S" {
+		t.Errorf("direct.ExternalURL: want canonical detail URL, got %q", direct.ExternalURL)
+	}
+	if direct.PublishedAt == nil || !direct.PublishedAt.Equal(wantDirectDate) {
+		t.Errorf("direct.PublishedAt: want %v, got %v", wantDirectDate, direct.PublishedAt)
 	}
 
-	wantDate := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
-	if detail.ExternalID != "10000-1198161769-S" {
-		t.Errorf("ExternalID: got %q", detail.ExternalID)
+	// 2. Partner posting with padded Base64: Base64("13644-267284-S") == "MTM2NDQtMjY3Mjg0LVM=".
+	partner, err := client.GetDetails(context.Background(), "13644-267284-S")
+	if err != nil {
+		t.Fatalf("GetDetails(partner) failed: %v", err)
 	}
-	if detail.Source != "arbeitsagentur" {
-		t.Errorf("Source: got %q", detail.Source)
+	wantPartnerDate := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	if partner.ExternalID != "13644-267284-S" || partner.CompanyName != "Example Retail Solutions GmbH" {
+		t.Errorf("unexpected partner summary fields: %+v", partner.ExternalPostingSummary)
 	}
-	if detail.Title != "Senior Go Backend Engineer (m/w/d)" {
-		t.Errorf("Title: got %q", detail.Title)
+	if partner.ExternalURL != "https://jobs.partner.example/jobsuche/p267284?utm_source=arbeitsagentur" {
+		t.Errorf("partner.ExternalURL: got %q", partner.ExternalURL)
 	}
-	if detail.CompanyName != "Acme Cloud GmbH" {
-		t.Errorf("CompanyName: got %q", detail.CompanyName)
+	if partner.Location != "10178 Berlin" {
+		t.Errorf("partner.Location: want %q, got %q", "10178 Berlin", partner.Location)
 	}
-	if detail.ExternalEmployerHash != "emp-hash-acme-001" {
-		t.Errorf("ExternalEmployerHash: got %q", detail.ExternalEmployerHash)
+	if partner.PublishedAt == nil || !partner.PublishedAt.Equal(wantPartnerDate) {
+		t.Errorf("partner.PublishedAt: want %v, got %v", wantPartnerDate, partner.PublishedAt)
 	}
-	if detail.Location != "10115 Berlin" {
-		t.Errorf("Location: got %q", detail.Location)
+	if partner.Description == "" {
+		t.Errorf("expected non-empty partner description")
 	}
-	wantDesc := "Wir suchen eine/n erfahrene/n Go Backend Engineer für unsere Cloud-Plattform.\n\nAufgaben:\n- Entwicklung skalierbarer Services in Go\n- Betrieb von PostgreSQL-Datenbanken"
-	if detail.Description != wantDesc {
-		t.Errorf("Description mismatch:\nwant: %q\ngot:  %q", wantDesc, detail.Description)
+
+	if len(gotPaths) != 2 || gotPaths[0] != "/pc/v4/jobdetails/MTAwMDEtMTAwNDA2NDIyNS1T" || gotPaths[1] != "/pc/v4/jobdetails/MTM2NDQtMjY3Mjg0LVM=" {
+		t.Errorf("unexpected request paths: %v", gotPaths)
 	}
-	if detail.ExternalURL != "https://careers.acme.example/jobs/go-backend" {
-		t.Errorf("ExternalURL: got %q", detail.ExternalURL)
-	}
-	if detail.PublishedAt == nil || !detail.PublishedAt.Equal(wantDate) {
-		t.Errorf("PublishedAt: want %v, got %v", wantDate, detail.PublishedAt)
+	for i, key := range gotAPIKeys {
+		if key != "jobboerse-jobsuche" {
+			t.Errorf("request %d X-API-Key: want %q, got %q", i, "jobboerse-jobsuche", key)
+		}
 	}
 
 	// Blank externalID returns ErrInvalidInput without making an HTTP call.
 	if _, err := client.GetDetails(context.Background(), "   "); !errors.Is(err, jobsource.ErrInvalidInput) {
 		t.Errorf("expected ErrInvalidInput for blank refnr, got %v", err)
 	}
-}
-
-func TestClient_GetDetails_SupportsStellenbeschreibungField(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{
-			"referenznummer": "10001-1002716922-S",
-			"titel": "Backend Developer",
-			"stellenbeschreibung": "Full description from stellenbeschreibung field.",
-			"arbeitgeber": "Beta Systems AG",
-			"arbeitsorte": [{"plz": "80331", "ort": "München"}]
-		}`))
-	}))
-	defer srv.Close()
-
-	client := arbeitsagentur.NewClient(
-		arbeitsagentur.WithBaseURL(srv.URL),
-		arbeitsagentur.WithHTTPClient(srv.Client()),
-	)
-
-	detail, err := client.GetDetails(context.Background(), "10001-1002716922-S")
-	if err != nil {
-		t.Fatalf("GetDetails failed: %v", err)
-	}
-	if detail.Description != "Full description from stellenbeschreibung field." {
-		t.Errorf("unexpected Description: %q", detail.Description)
-	}
-	if detail.Location != "80331 München" {
-		t.Errorf("unexpected flat arbeitsorte Location: %q", detail.Location)
+	if len(gotPaths) != 2 {
+		t.Errorf("expected blank refnr not to trigger HTTP call; paths=%v", gotPaths)
 	}
 }
 
 func TestClient_ErrorMapping(t *testing.T) {
+	notFoundFixture := string(loadFixture(t, "jobdetails_not_found.json"))
+
 	tests := []struct {
 		name       string
 		statusCode int
@@ -327,13 +366,13 @@ func TestClient_ErrorMapping(t *testing.T) {
 		{
 			name:       "404 maps to ErrNotFound",
 			statusCode: http.StatusNotFound,
-			body:       `{"message":"not found"}`,
+			body:       notFoundFixture,
 			wantErr:    jobsource.ErrNotFound,
 		},
 		{
 			name:       "410 Gone maps to ErrNotFound",
 			statusCode: http.StatusGone,
-			body:       `{"message":"expired"}`,
+			body:       `{"messages":[{"code":"STELLENANGEBOT_NICHT_GEFUNDEN"}]}`,
 			wantErr:    jobsource.ErrNotFound,
 		},
 		{
@@ -357,7 +396,7 @@ func TestClient_ErrorMapping(t *testing.T) {
 		{
 			name:       "malformed JSON maps to ErrInvalidResponse",
 			statusCode: http.StatusOK,
-			body:       `{"stellenangebote": [broken`,
+			body:       `{"ergebnisliste": [broken`,
 			wantErr:    jobsource.ErrInvalidResponse,
 		},
 	}
@@ -376,7 +415,7 @@ func TestClient_ErrorMapping(t *testing.T) {
 		{
 			name: "GetDetails",
 			call: func(c *arbeitsagentur.Client) error {
-				_, err := c.GetDetails(context.Background(), "10000-1198161769-S")
+				_, err := c.GetDetails(context.Background(), "10001-1004064225-S")
 				return err
 			},
 		},
@@ -567,7 +606,7 @@ func TestClient_ContextCancellation_InFlightRequest(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := client.GetDetails(ctx, "10000-1198161769-S")
+	_, err := client.GetDetails(ctx, "10001-1004064225-S")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled for in-flight cancelled request, got %v", err)
 	}
