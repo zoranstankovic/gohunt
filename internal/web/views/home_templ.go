@@ -40,7 +40,7 @@ func Home(user auth.User, csrfToken string) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section class=\"rounded-xl border border-slate-200 bg-white p-8 shadow-sm\"><h1 class=\"text-2xl font-bold tracking-tight text-slate-900\">GoHunt</h1><p class=\"mt-2 text-sm text-slate-600\">Personal workspace for discovering Job Postings, managing target Companies, and tracking Applications.</p></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section class=\"rounded-xl border border-slate-200 bg-white p-8 shadow-sm\"><h1 class=\"text-2xl font-bold tracking-tight text-slate-900\">GoHunt</h1><p class=\"mt-2 text-sm text-slate-600\">Personal workspace for discovering Job Postings, managing target Companies, and tracking Applications.</p><div class=\"mt-6 flex flex-wrap gap-3\"><a href=\"/companies\" class=\"inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800\">Manage Companies</a></div></section>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

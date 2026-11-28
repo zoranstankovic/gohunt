@@ -23,8 +23,13 @@ templ Layout(title string, user *auth.User, csrfToken string) {
 		<head>
 			<meta charset="UTF-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<meta
+				name="htmx-config"
+				content={`{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"409","swap":true,"error":false},{"code":"422","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true}]}`}
+			/>
 			<title>{ title }</title>
 			<link rel="stylesheet" href="/static/css/output.css"/>
+			<script src="/static/js/htmx.min.js" defer></script>
 		</head>
 		<body
 			class="min-h-full flex flex-col"
@@ -34,11 +39,18 @@ templ Layout(title string, user *auth.User, csrfToken string) {
 		>
 			<header class="border-b border-slate-200 bg-white">
 				<div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
-					<div class="flex items-center gap-3">
-						<a href="/" class="text-lg font-semibold tracking-tight text-slate-900">GoHunt</a>
-						<span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">MVP</span>
+					<div class="flex items-center gap-6">
+						<div class="flex items-center gap-3">
+							<a href="/" class="text-lg font-semibold tracking-tight text-slate-900">GoHunt</a>
+							<span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">MVP</span>
+						</div>
+						if user != nil {
+							<nav aria-label="Primary" class="flex items-center gap-4 text-sm">
+								<a href="/companies" class="font-medium text-slate-700 hover:text-slate-900">Companies</a>
+							</nav>
+						}
 					</div>
-					<nav class="flex items-center gap-4 text-sm">
+					<nav aria-label="User" class="flex items-center gap-4 text-sm">
 						if user != nil {
 							<span class="text-slate-600">{ user.Email }</span>
 							<form method="post" action="/logout">

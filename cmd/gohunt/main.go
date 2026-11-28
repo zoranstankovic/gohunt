@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/config"
 	"github.com/zoranstankovic/gohunt/internal/db"
 	"github.com/zoranstankovic/gohunt/internal/server"
@@ -49,10 +50,13 @@ func run(logger *slog.Logger) error {
 
 	authStore := auth.NewPostgresStore(pool)
 	authService := auth.NewService(authStore, 0)
+	companyStore := company.NewPostgresStore(pool)
+	companyService := company.NewService(companyStore)
 
 	e := server.New(server.Dependencies{
 		Pinger:        pool,
 		Auth:          authService,
+		Companies:     companyService,
 		StaticFS:      os.DirFS("web/static"),
 		SecureCookies: cfg.Env == "production",
 	})
