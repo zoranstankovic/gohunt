@@ -47,7 +47,7 @@ func (m *memoryStore) Create(_ context.Context, userID string, params company.Cr
 	return c, nil
 }
 
-func (m *memoryStore) GetByID(_ context.Context, id, userID string) (company.Company, error) {
+func (m *memoryStore) GetByID(_ context.Context, userID, id string) (company.Company, error) {
 	c, ok := m.companies[id]
 	if !ok || c.UserID != userID {
 		return company.Company{}, company.ErrNotFound
@@ -79,7 +79,7 @@ func (m *memoryStore) SearchByUser(_ context.Context, userID, query string) ([]c
 	return out, nil
 }
 
-func (m *memoryStore) Update(_ context.Context, id, userID string, params company.UpdateRecord) (company.Company, error) {
+func (m *memoryStore) Update(_ context.Context, userID, id string, params company.UpdateRecord) (company.Company, error) {
 	existing, ok := m.companies[id]
 	if !ok || existing.UserID != userID {
 		return company.Company{}, company.ErrNotFound
@@ -100,7 +100,7 @@ func (m *memoryStore) Update(_ context.Context, id, userID string, params compan
 	return existing, nil
 }
 
-func (m *memoryStore) Delete(_ context.Context, id, userID string) error {
+func (m *memoryStore) Delete(_ context.Context, userID, id string) error {
 	existing, ok := m.companies[id]
 	if !ok || existing.UserID != userID {
 		return company.ErrNotFound

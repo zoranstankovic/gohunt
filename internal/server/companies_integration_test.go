@@ -164,13 +164,41 @@ func TestCompaniesCRUDAndCrossUserIsolation_Integration(t *testing.T) {
 		t.Errorf("expected 404 for malformed Company UUID, got %d", badIDRec.Code)
 	}
 
-	// 7. Cross-User isolation: Bob CANNOT view, edit, or delete Alice's Company
+	// 7. Cross-User isolation: Bob CANNOT list, search, view, edit, or delete Alice's Companies
+	bobListCheckReq := httptest.NewRequest(http.MethodGet, "/companies", nil)
+	bobListCheckReq.Header.Set("HX-Request", "true")
+	bobListCheckReq.Header.Set("HX-Target", "companies-list")
+	bobListCheckReq.AddCookie(bobCookie)
+	bobListCheckRec := httptest.NewRecorder()
+	e.ServeHTTP(bobListCheckRec, bobListCheckReq)
+	if bobListCheckRec.Code != http.StatusOK || strings.Contains(bobListCheckRec.Body.String(), "Zephyr Systems") || strings.Contains(bobListCheckRec.Body.String(), "Greenhouse") {
+		t.Errorf("Bob's /companies list must not include Alice's Companies")
+	}
+
+	bobSearchAliceReq := httptest.NewRequest(http.MethodGet, "/companies?q=Zephyr", nil)
+	bobSearchAliceReq.Header.Set("HX-Request", "true")
+	bobSearchAliceReq.Header.Set("HX-Target", "companies-list")
+	bobSearchAliceReq.AddCookie(bobCookie)
+	bobSearchAliceRec := httptest.NewRecorder()
+	e.ServeHTTP(bobSearchAliceRec, bobSearchAliceReq)
+	if bobSearchAliceRec.Code != http.StatusOK || strings.Contains(bobSearchAliceRec.Body.String(), "Zephyr Systems") {
+		t.Errorf("Bob's /companies search must not return Alice's Companies")
+	}
+
 	bobViewReq := httptest.NewRequest(http.MethodGet, acmePath, nil)
 	bobViewReq.AddCookie(bobCookie)
 	bobViewRec := httptest.NewRecorder()
 	e.ServeHTTP(bobViewRec, bobViewReq)
 	if bobViewRec.Code != http.StatusNotFound {
 		t.Errorf("expected 404 when Bob views Alice's Company, got %d", bobViewRec.Code)
+	}
+
+	bobEditFormReq := httptest.NewRequest(http.MethodGet, acmePath+"/edit", nil)
+	bobEditFormReq.AddCookie(bobCookie)
+	bobEditFormRec := httptest.NewRecorder()
+	e.ServeHTTP(bobEditFormRec, bobEditFormReq)
+	if bobEditFormRec.Code != http.StatusNotFound {
+		t.Errorf("expected 404 when Bob loads edit form for Alice's Company, got %d", bobEditFormRec.Code)
 	}
 
 	bobEditRec := submitForm(e, http.MethodPost, acmePath, url.Values{
@@ -190,6 +218,11 @@ func TestCompaniesCRUDAndCrossUserIsolation_Integration(t *testing.T) {
 	e.ServeHTTP(bobDelRec, bobDelReq)
 	if bobDelRec.Code != http.StatusNotFound {
 		t.Errorf("expected 404 when Bob tries to delete Alice's Company, got %d", bobDelRec.Code)
+	}
+
+	bobPostDelRec := submitForm(e, http.MethodPost, acmePath+"/delete", url.Values{"_csrf": {csrfToken}}, csrfCookie, bobCookie)
+	if bobPostDelRec.Code != http.StatusNotFound {
+		t.Errorf("expected 404 when Bob tries POST delete on Alice's Company, got %d", bobPostDelRec.Code)
 	}
 
 	// Confirm Alice's Company is completely unchanged after Bob's attempts
@@ -241,13 +274,13 @@ func TestCompaniesCRUDAndCrossUserIsolation_Integration(t *testing.T) {
 	htmxDelReq := httptest.NewRequest(http.MethodDelete, zephyrPath, nil)
 	htmxDelReq.Header.Set("X-CSRF-Token", csrfToken)
 	htmxDelReq.Header.Set("HX-Request", "true")
-	htmxDelReq.Header.Set("HX-Target", "company-row-"+strings.TrimPrefix(zephyrPath, "/companies/"))
+	htmxDelReq.Header.Set("HX-Target", "companies-list")
 	htmxDelReq.AddCookie(csrfCookie)
 	htmxDelReq.AddCookie(aliceCookie)
 	htmxDelRec := httptest.NewRecorder()
 	e.ServeHTTP(htmxDelRec, htmxDelReq)
-	if htmxDelRec.Code != http.StatusOK || htmxDelRec.Body.Len() != 0 {
-		t.Fatalf("expected 200 empty body on HTMX delete, got %d", htmxDelRec.Code)
+	if htmxDelRec.Code != http.StatusOK || !strings.Contains(htmxDelRec.Body.String(), "No Companies yet") {
+		t.Fatalf("expected 200 with empty-state list on HTMX delete of Alice's last Company, got %d", htmxDelRec.Code)
 	}
 
 	// Bob's Company must still exist in Postgres

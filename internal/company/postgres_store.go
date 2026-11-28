@@ -50,7 +50,7 @@ func (p *PostgresStore) Create(ctx context.Context, userID string, params Create
 	return fromSQLC(row), nil
 }
 
-func (p *PostgresStore) GetByID(ctx context.Context, id, userID string) (Company, error) {
+func (p *PostgresStore) GetByID(ctx context.Context, userID, id string) (Company, error) {
 	cid, err := parseUUID(id)
 	if err != nil {
 		return Company{}, ErrNotFound
@@ -99,7 +99,7 @@ func (p *PostgresStore) SearchByUser(ctx context.Context, userID, query string) 
 	return fromSQLCSlice(rows), nil
 }
 
-func (p *PostgresStore) Update(ctx context.Context, id, userID string, params UpdateRecord) (Company, error) {
+func (p *PostgresStore) Update(ctx context.Context, userID, id string, params UpdateRecord) (Company, error) {
 	cid, err := parseUUID(id)
 	if err != nil {
 		return Company{}, ErrNotFound
@@ -131,7 +131,7 @@ func (p *PostgresStore) Update(ctx context.Context, id, userID string, params Up
 	return fromSQLC(row), nil
 }
 
-func (p *PostgresStore) Delete(ctx context.Context, id, userID string) error {
+func (p *PostgresStore) Delete(ctx context.Context, userID, id string) error {
 	cid, err := parseUUID(id)
 	if err != nil {
 		return ErrNotFound

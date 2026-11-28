@@ -7,7 +7,6 @@ import (
 
 // CompanyFormData holds form state for creating or editing a Company.
 type CompanyFormData struct {
-	CompanyID    string
 	Name         string
 	ATSName      string
 	CareersURL   string
@@ -78,14 +77,6 @@ templ CompaniesPage(user auth.User, companies []company.Company, query string, c
 						>
 							Search
 						</button>
-						if query != "" {
-							<a
-								href="/companies"
-								class="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
-							>
-								Clear
-							</a>
-						}
 					</div>
 				</form>
 			</search>
@@ -95,7 +86,15 @@ templ CompaniesPage(user auth.User, companies []company.Company, query string, c
 }
 
 templ CompaniesList(companies []company.Company, query string, csrfToken string) {
-	<div id="companies-list" aria-live="polite">
+	<div id="companies-list" aria-live="polite" class="space-y-3">
+		if query != "" {
+			<div class="flex items-center justify-between text-sm text-slate-600">
+				<span>Filtered by "{ query }"</span>
+				<a href="/companies" class="font-medium text-slate-900 underline hover:text-slate-700">
+					Clear search
+				</a>
+			</div>
+		}
 		if len(companies) == 0 {
 			<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
 				if query != "" {
@@ -174,8 +173,9 @@ templ CompaniesList(companies []company.Company, query string, csrfToken string)
 											method="post"
 											action={ templ.SafeURL("/companies/" + co.ID + "/delete") }
 											hx-delete={ "/companies/" + co.ID }
-											hx-target={ "#company-row-" + co.ID }
+											hx-target="#companies-list"
 											hx-swap="outerHTML"
+											hx-include="#company-search"
 											hx-confirm={ "Delete " + co.Name + "?" }
 											class="inline"
 										>
@@ -285,7 +285,7 @@ templ CompanyForm(data CompanyFormData) {
 				type="url"
 				value={ data.CareersURL }
 				aria-describedby="company-careers-url-hint"
-				aria-invalid={ boolAttr(data.InvalidField == "url") }
+				aria-invalid={ boolAttr(data.InvalidField == "careers_url") }
 				autocorrect="off"
 				autocapitalize="none"
 				spellcheck="false"
@@ -306,7 +306,7 @@ templ CompanyForm(data CompanyFormData) {
 				type="url"
 				value={ data.WebsiteURL }
 				aria-describedby="company-website-url-hint"
-				aria-invalid={ boolAttr(data.InvalidField == "url") }
+				aria-invalid={ boolAttr(data.InvalidField == "website_url") }
 				autocorrect="off"
 				autocapitalize="none"
 				spellcheck="false"
@@ -493,7 +493,7 @@ templ CompanyEditPage(user auth.User, data CompanyFormData) {
 	}
 }
 
-templ NotFoundPage(user auth.User, csrfToken string, message string) {
+templ CompanyNotFoundPage(user auth.User, csrfToken string, message string) {
 	@Layout("Not Found — GoHunt", &user, csrfToken) {
 		<section class="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
 			<h1 class="text-xl font-bold text-slate-900">Not found</h1>

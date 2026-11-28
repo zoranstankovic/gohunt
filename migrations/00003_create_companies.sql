@@ -14,10 +14,6 @@ CREATE TABLE companies (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_companies_user_normalized_name UNIQUE (user_id, normalized_name)
 );
-
-CREATE INDEX idx_companies_user_external_hash
-    ON companies(user_id, external_employer_hash)
-    WHERE external_employer_hash IS NOT NULL;
 -- +goose StatementEnd
 
 -- +goose Down

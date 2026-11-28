@@ -3,8 +3,8 @@ package server
 import (
 	"errors"
 	"net/http"
-	"strings"
 
+	"github.com/a-h/templ"
 	"github.com/labstack/echo/v5"
 
 	"github.com/zoranstankovic/gohunt/internal/auth"
@@ -48,27 +48,17 @@ func (h *companyHandlers) create(c *echo.Context) error {
 
 	created, err := h.companies.Create(c.Request().Context(), user.ID, input)
 	if err != nil {
-		status, msg, field := mapCompanyError(err)
-		if status == http.StatusInternalServerError {
-			return err
-		}
-		formData := views.CompanyFormData{
-			Name:         input.Name,
-			ATSName:      input.ATSName,
-			CareersURL:   input.CareersURL,
-			WebsiteURL:   input.WebsiteURL,
-			Notes:        input.Notes,
-			Error:        msg,
-			InvalidField: field,
-			Action:       "/companies",
-			SubmitLabel:  "Create Company",
-			CancelHref:   "/companies",
-			CSRFToken:    csrfTokenFromContext(c),
-		}
-		if isHTMXRequest(c) && c.Request().Header.Get("HX-Target") == "company-form" {
-			return render(c, status, views.CompanyForm(formData))
-		}
-		return render(c, status, views.CompanyNewPage(user, formData))
+		return renderCompanyFormError(c, user, err, views.CompanyFormData{
+			Name:        input.Name,
+			ATSName:     input.ATSName,
+			CareersURL:  input.CareersURL,
+			WebsiteURL:  input.WebsiteURL,
+			Notes:       input.Notes,
+			Action:      "/companies",
+			SubmitLabel: "Create Company",
+			CancelHref:  "/companies",
+			CSRFToken:   csrfTokenFromContext(c),
+		}, views.CompanyNewPage)
 	}
 
 	return redirect(c, "/companies/"+created.ID)
@@ -79,7 +69,7 @@ func (h *companyHandlers) show(c *echo.Context) error {
 	co, err := h.companies.Get(c.Request().Context(), user.ID, c.Param("id"))
 	if err != nil {
 		if errors.Is(err, company.ErrNotFound) {
-			return render(c, http.StatusNotFound, views.NotFoundPage(user, csrfTokenFromContext(c), "The requested Company could not be found."))
+			return renderCompanyNotFound(c, user)
 		}
 		return err
 	}
@@ -91,12 +81,11 @@ func (h *companyHandlers) showEdit(c *echo.Context) error {
 	co, err := h.companies.Get(c.Request().Context(), user.ID, c.Param("id"))
 	if err != nil {
 		if errors.Is(err, company.ErrNotFound) {
-			return render(c, http.StatusNotFound, views.NotFoundPage(user, csrfTokenFromContext(c), "The requested Company could not be found."))
+			return renderCompanyNotFound(c, user)
 		}
 		return err
 	}
 	return render(c, http.StatusOK, views.CompanyEditPage(user, views.CompanyFormData{
-		CompanyID:   co.ID,
 		Name:        co.Name,
 		ATSName:     co.ATSName,
 		CareersURL:  co.CareersURL,
@@ -117,30 +106,19 @@ func (h *companyHandlers) update(c *echo.Context) error {
 	updated, err := h.companies.Update(c.Request().Context(), user.ID, id, input)
 	if err != nil {
 		if errors.Is(err, company.ErrNotFound) {
-			return render(c, http.StatusNotFound, views.NotFoundPage(user, csrfTokenFromContext(c), "The requested Company could not be found."))
+			return renderCompanyNotFound(c, user)
 		}
-		status, msg, field := mapCompanyError(err)
-		if status == http.StatusInternalServerError {
-			return err
-		}
-		formData := views.CompanyFormData{
-			CompanyID:    id,
-			Name:         input.Name,
-			ATSName:      input.ATSName,
-			CareersURL:   input.CareersURL,
-			WebsiteURL:   input.WebsiteURL,
-			Notes:        input.Notes,
-			Error:        msg,
-			InvalidField: field,
-			Action:       "/companies/" + id,
-			SubmitLabel:  "Save changes",
-			CancelHref:   "/companies/" + id,
-			CSRFToken:    csrfTokenFromContext(c),
-		}
-		if isHTMXRequest(c) && c.Request().Header.Get("HX-Target") == "company-form" {
-			return render(c, status, views.CompanyForm(formData))
-		}
-		return render(c, status, views.CompanyEditPage(user, formData))
+		return renderCompanyFormError(c, user, err, views.CompanyFormData{
+			Name:        input.Name,
+			ATSName:     input.ATSName,
+			CareersURL:  input.CareersURL,
+			WebsiteURL:  input.WebsiteURL,
+			Notes:       input.Notes,
+			Action:      "/companies/" + id,
+			SubmitLabel: "Save changes",
+			CancelHref:  "/companies/" + id,
+			CSRFToken:   csrfTokenFromContext(c),
+		}, views.CompanyEditPage)
 	}
 
 	return redirect(c, "/companies/"+updated.ID)
@@ -152,15 +130,47 @@ func (h *companyHandlers) delete(c *echo.Context) error {
 
 	if err := h.companies.Delete(c.Request().Context(), user.ID, id); err != nil {
 		if errors.Is(err, company.ErrNotFound) {
-			return render(c, http.StatusNotFound, views.NotFoundPage(user, csrfTokenFromContext(c), "The requested Company could not be found."))
+			return renderCompanyNotFound(c, user)
 		}
 		return err
 	}
 
-	if isHTMXRequest(c) && strings.HasPrefix(c.Request().Header.Get("HX-Target"), "company-row-") {
-		return c.NoContent(http.StatusOK)
+	if isHTMXRequest(c) && c.Request().Header.Get("HX-Target") == "companies-list" {
+		query := c.QueryParam("q")
+		remaining, err := h.companies.List(c.Request().Context(), user.ID, query)
+		if err != nil {
+			return err
+		}
+		return render(c, http.StatusOK, views.CompaniesList(remaining, query, csrfTokenFromContext(c)))
 	}
 	return redirect(c, "/companies")
+}
+
+func renderCompanyNotFound(c *echo.Context, user auth.User) error {
+	return render(c, http.StatusNotFound, views.CompanyNotFoundPage(
+		user,
+		csrfTokenFromContext(c),
+		"The requested Company could not be found.",
+	))
+}
+
+func renderCompanyFormError(
+	c *echo.Context,
+	user auth.User,
+	err error,
+	formData views.CompanyFormData,
+	fullPage func(auth.User, views.CompanyFormData) templ.Component,
+) error {
+	status, msg, field := mapCompanyError(err)
+	if status == http.StatusInternalServerError {
+		return err
+	}
+	formData.Error = msg
+	formData.InvalidField = field
+	if isHTMXRequest(c) && c.Request().Header.Get("HX-Target") == "company-form" {
+		return render(c, status, views.CompanyForm(formData))
+	}
+	return render(c, status, fullPage(user, formData))
 }
 
 func companyInputFromRequest(c *echo.Context) company.Input {
@@ -178,7 +188,11 @@ func mapCompanyError(err error) (status int, msg string, field string) {
 	case errors.Is(err, company.ErrInvalidName):
 		return http.StatusUnprocessableEntity, "Please enter a Company name.", "name"
 	case errors.Is(err, company.ErrInvalidURL):
-		return http.StatusUnprocessableEntity, "URLs must start with http:// or https:// and include a valid host.", "url"
+		var fieldErr *company.FieldValidationError
+		if errors.As(err, &fieldErr) {
+			return http.StatusUnprocessableEntity, "URLs must start with http:// or https:// and include a valid host.", fieldErr.Field
+		}
+		return http.StatusUnprocessableEntity, "URLs must start with http:// or https:// and include a valid host.", "careers_url"
 	case errors.Is(err, company.ErrDuplicateName):
 		return http.StatusConflict, "You already track a Company with this name.", "name"
 	default:

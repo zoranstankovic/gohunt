@@ -52,7 +52,7 @@ func (f *fakeCompanyStore) Create(_ context.Context, userID string, params compa
 	return c, nil
 }
 
-func (f *fakeCompanyStore) GetByID(_ context.Context, id, userID string) (company.Company, error) {
+func (f *fakeCompanyStore) GetByID(_ context.Context, userID, id string) (company.Company, error) {
 	c, ok := f.companies[id]
 	if !ok || c.UserID != userID {
 		return company.Company{}, company.ErrNotFound
@@ -84,7 +84,7 @@ func (f *fakeCompanyStore) SearchByUser(_ context.Context, userID, query string)
 	return out, nil
 }
 
-func (f *fakeCompanyStore) Update(_ context.Context, id, userID string, params company.UpdateRecord) (company.Company, error) {
+func (f *fakeCompanyStore) Update(_ context.Context, userID, id string, params company.UpdateRecord) (company.Company, error) {
 	existing, ok := f.companies[id]
 	if !ok || existing.UserID != userID {
 		return company.Company{}, company.ErrNotFound
@@ -105,7 +105,7 @@ func (f *fakeCompanyStore) Update(_ context.Context, id, userID string, params c
 	return existing, nil
 }
 
-func (f *fakeCompanyStore) Delete(_ context.Context, id, userID string) error {
+func (f *fakeCompanyStore) Delete(_ context.Context, userID, id string) error {
 	existing, ok := f.companies[id]
 	if !ok || existing.UserID != userID {
 		return company.ErrNotFound
@@ -201,6 +201,9 @@ func TestCompanies_ListRequiresAuthAndSupportsHTMXSearch(t *testing.T) {
 	if !strings.Contains(partial, "Beta AG") || strings.Contains(partial, "Acme GmbH") {
 		t.Errorf("expected only Beta AG in filtered HTMX partial, got:\n%s", partial)
 	}
+	if !strings.Contains(partial, "Clear search") {
+		t.Errorf("expected synchronized Clear search link inside HTMX partial")
+	}
 }
 
 func TestCompanies_CreateFormValidationSuggestedATSAndHTMXSwap(t *testing.T) {
@@ -265,6 +268,38 @@ func TestCompanies_CreateFormValidationSuggestedATSAndHTMXSwap(t *testing.T) {
 	}
 	if !strings.Contains(invalidRec.Body.String(), `role="alert"`) {
 		t.Errorf("expected accessible alert message in validation error response")
+	}
+
+	// Invalid careers_url flags only careers_url with aria-invalid="true", not website_url
+	badURLForm := url.Values{
+		"name":        {"Acme GmbH"},
+		"careers_url": {"javascript:alert(1)"},
+		"website_url": {"https://acme.example"},
+		"_csrf":       {csrfToken},
+	}
+	badURLReq := httptest.NewRequest(http.MethodPost, "/companies", strings.NewReader(badURLForm.Encode()))
+	badURLReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badURLReq.Header.Set("HX-Request", "true")
+	badURLReq.Header.Set("HX-Target", "company-form")
+	badURLReq.AddCookie(csrfCookie)
+	badURLReq.AddCookie(sessionCookie)
+	badURLRec := httptest.NewRecorder()
+	e.ServeHTTP(badURLRec, badURLReq)
+
+	if badURLRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid careers_url, got %d", badURLRec.Code)
+	}
+	badURLBody := badURLRec.Body.String()
+	careersIdx := strings.Index(badURLBody, `id="company-careers-url"`)
+	websiteIdx := strings.Index(badURLBody, `id="company-website-url"`)
+	if careersIdx == -1 || websiteIdx == -1 {
+		t.Fatalf("expected both URL inputs in validation response")
+	}
+	if !strings.Contains(badURLBody[careersIdx:websiteIdx], `aria-invalid="true"`) {
+		t.Errorf("expected careers_url input to be marked aria-invalid=true")
+	}
+	if !strings.Contains(badURLBody[websiteIdx:], `aria-invalid="false"`) {
+		t.Errorf("expected website_url input to remain aria-invalid=false")
 	}
 
 	// POST /companies with valid data creates Company and redirects to detail page
@@ -422,18 +457,18 @@ func TestCompanies_DetailEditDeleteAndIsolation(t *testing.T) {
 		t.Errorf("expected updated Company name and ATS on detail page")
 	}
 
-	// HTMX row delete returns 200 with empty body to remove the table row
+	// HTMX list delete re-renders #companies-list (showing empty state after last Company is deleted)
 	delReq := httptest.NewRequest(http.MethodDelete, "/companies/"+co.ID, nil)
 	delReq.Header.Set("X-CSRF-Token", csrfToken)
 	delReq.Header.Set("HX-Request", "true")
-	delReq.Header.Set("HX-Target", "company-row-"+co.ID)
+	delReq.Header.Set("HX-Target", "companies-list")
 	delReq.AddCookie(csrfCookie)
 	delReq.AddCookie(cookieA)
 	delRec := httptest.NewRecorder()
 	e.ServeHTTP(delRec, delReq)
 
-	if delRec.Code != http.StatusOK || delRec.Body.Len() != 0 {
-		t.Fatalf("expected 200 empty body on HTMX row delete, got %d (body: %q)", delRec.Code, delRec.Body.String())
+	if delRec.Code != http.StatusOK || !strings.Contains(delRec.Body.String(), "No Companies yet") {
+		t.Fatalf("expected 200 with empty-state list on HTMX delete of last Company, got %d (body: %q)", delRec.Code, delRec.Body.String())
 	}
 
 	// Confirm Company is gone (404)
