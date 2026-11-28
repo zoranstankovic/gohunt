@@ -1,0 +1,414 @@
+package views
+
+import (
+	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/company"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
+	"github.com/zoranstankovic/gohunt/internal/jobsource/arbeitsagentur"
+)
+
+// JobPostingFormData holds form state for manually creating a Job Posting.
+type JobPostingFormData struct {
+	Companies      []company.Company
+	CompanyID      string
+	NewCompanyName string
+	Title          string
+	Location       string
+	ExternalURL    string
+	PublishedAt    string
+	Description    string
+	Error          string
+	InvalidField   string
+	CancelHref     string
+	CSRFToken      string
+}
+
+templ JobPostingsPage(user auth.User, postings []jobposting.JobPosting, csrfToken string) {
+	@Layout("Job Postings — GoHunt", &user, csrfToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Job Postings</h1>
+					<p class="mt-1 text-sm text-slate-600">
+						Imported and manually entered Job Postings with preserved full description snapshots.
+					</p>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<a
+						href="/search"
+						class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Live Search
+					</a>
+					<a
+						href="/postings/new"
+						class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+					>
+						Add Job Posting
+					</a>
+				</div>
+			</div>
+			if len(postings) == 0 {
+				<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+					<p class="text-sm font-medium text-slate-900">No Job Postings yet</p>
+					<p class="mt-1 text-sm text-slate-600">
+						Import openings from Agentur für Arbeit via Live Search or enter a Job Posting manually.
+					</p>
+					<div class="mt-4 flex flex-wrap justify-center gap-3">
+						<a
+							href="/search"
+							class="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+						>
+							Open Live Search
+						</a>
+						<a
+							href="/postings/new"
+							class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+						>
+							Add Job Posting manually
+						</a>
+					</div>
+				</div>
+			} else {
+				<ul class="space-y-3">
+					for _, jp := range postings {
+						<li class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm hover:border-slate-300">
+							<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+								<div class="min-w-0 space-y-1">
+									<h2 class="text-base font-semibold text-slate-900">
+										<a href={ templ.SafeURL("/postings/" + jp.ID) } class="hover:underline">
+											{ jp.Title }
+										</a>
+									</h2>
+									<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+										<a
+											href={ templ.SafeURL("/companies/" + jp.CompanyID) }
+											class="font-medium text-slate-800 hover:underline"
+										>
+											{ jp.CompanyName }
+										</a>
+										if jp.Location != "" {
+											<span>{ jp.Location }</span>
+										}
+										<span class="text-xs text-slate-500">{ formatSourceLabel(jp.Source) }</span>
+										if jp.PublishedAt != nil {
+											<span class="text-xs text-slate-500">Published { jp.PublishedAt.Format("2006-01-02") }</span>
+										}
+									</div>
+								</div>
+								<div class="flex items-center gap-2 shrink-0">
+									<span class={ triageBadgeClass(jp.TriageStatus) }>
+										{ jp.TriageStatus.Label() }
+									</span>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ JobPostingNewPage(user auth.User, data JobPostingFormData) {
+	@Layout("Add Job Posting — GoHunt", &user, data.CSRFToken) {
+		<div class="mx-auto max-w-2xl space-y-6">
+			<div>
+				<a href={ templ.SafeURL(data.CancelHref) } class="text-sm font-medium text-slate-600 hover:text-slate-900">
+					← Back to Job Postings
+				</a>
+				<h1 id="jobposting-form-heading" class="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+					Add Job Posting
+				</h1>
+				<p class="mt-1 text-sm text-slate-600">
+					Save a Job Posting from any site along with a preserved snapshot of its full description text.
+				</p>
+			</div>
+			@JobPostingForm(data)
+		</div>
+	}
+}
+
+templ JobPostingForm(data JobPostingFormData) {
+	<form
+		id="jobposting-form"
+		method="post"
+		action="/postings"
+		hx-post="/postings"
+		hx-target="#jobposting-form"
+		hx-swap="outerHTML"
+		aria-labelledby="jobposting-form-heading"
+		class="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+	>
+		<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+		if data.Error != "" {
+			<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+				{ data.Error }
+			</div>
+		}
+		<fieldset class="space-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+			<legend class="px-1 text-sm font-semibold text-slate-800">
+				Company <span aria-hidden="true" class="text-red-600">*</span>
+			</legend>
+			if len(data.Companies) > 0 {
+				<div>
+					<label for="posting-company-id" class="block text-sm font-medium text-slate-700">
+						Select an existing Company
+					</label>
+					<select
+						id="posting-company-id"
+						name="company_id"
+						aria-invalid={ boolAttr(data.InvalidField == "company") }
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+					>
+						<option value="">— Choose existing Company —</option>
+						for _, co := range data.Companies {
+							<option value={ co.ID } selected?={ co.ID == data.CompanyID }>{ co.Name }</option>
+						}
+					</select>
+				</div>
+			}
+			<div>
+				<label for="posting-new-company" class="block text-sm font-medium text-slate-700">
+					if len(data.Companies) > 0 {
+						Or create a new Company
+					} else {
+						Company name
+					}
+				</label>
+				<p id="posting-new-company-hint" class="mt-0.5 text-xs text-slate-500">
+					if len(data.Companies) > 0 {
+						If entered, this takes precedence and links or creates the Company automatically.
+					} else {
+						A new Company record will be created and linked to this Job Posting.
+					}
+				</p>
+				<input
+					id="posting-new-company"
+					name="new_company_name"
+					type="text"
+					value={ data.NewCompanyName }
+					aria-describedby="posting-new-company-hint"
+					aria-invalid={ boolAttr(data.InvalidField == "company") }
+					enterkeyhint="next"
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+				/>
+			</div>
+		</fieldset>
+		<div>
+			<label for="posting-title" class="block text-sm font-medium text-slate-700">
+				Job Posting title <span aria-hidden="true" class="text-red-600">*</span>
+			</label>
+			<input
+				id="posting-title"
+				name="title"
+				type="text"
+				required
+				value={ data.Title }
+				aria-invalid={ boolAttr(data.InvalidField == "title") }
+				enterkeyhint="next"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			/>
+		</div>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<div>
+				<label for="posting-location" class="block text-sm font-medium text-slate-700">
+					Location
+				</label>
+				<input
+					id="posting-location"
+					name="location"
+					type="text"
+					value={ data.Location }
+					placeholder="e.g. Berlin (Hybrid)"
+					enterkeyhint="next"
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+				/>
+			</div>
+			<div>
+				<label for="posting-published-at" class="block text-sm font-medium text-slate-700">
+					Published date
+				</label>
+				<input
+					id="posting-published-at"
+					name="published_at"
+					type="date"
+					value={ data.PublishedAt }
+					aria-invalid={ boolAttr(data.InvalidField == "published_at") }
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+				/>
+			</div>
+		</div>
+		<div>
+			<label for="posting-external-url" class="block text-sm font-medium text-slate-700">
+				External URL
+			</label>
+			<p id="posting-external-url-hint" class="mt-0.5 text-xs text-slate-500">
+				Optional. Include https:// (e.g. https://boards.greenhouse.io/acme/jobs/123).
+			</p>
+			<input
+				id="posting-external-url"
+				name="external_url"
+				type="url"
+				value={ data.ExternalURL }
+				aria-describedby="posting-external-url-hint"
+				aria-invalid={ boolAttr(data.InvalidField == "external_url") }
+				autocorrect="off"
+				autocapitalize="none"
+				spellcheck="false"
+				enterkeyhint="next"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			/>
+		</div>
+		<div>
+			<label for="posting-description" class="block text-sm font-medium text-slate-700">
+				Full description
+			</label>
+			<p id="posting-description-hint" class="mt-0.5 text-xs text-slate-500">
+				Paste the complete Job Posting description so it remains preserved even if the original Job Posting goes offline.
+			</p>
+			<textarea
+				id="posting-description"
+				name="description"
+				rows="10"
+				aria-describedby="posting-description-hint"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			>{ data.Description }</textarea>
+		</div>
+		<div class="flex items-center justify-end gap-3 pt-2">
+			<a
+				href={ templ.SafeURL(data.CancelHref) }
+				class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+			>
+				Cancel
+			</a>
+			<button
+				type="submit"
+				class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+			>
+				Save Job Posting
+			</button>
+		</div>
+	</form>
+}
+
+templ JobPostingDetailPage(user auth.User, posting jobposting.JobPosting, csrfToken string) {
+	@Layout(posting.Title+" — Job Postings — GoHunt", &user, csrfToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+				<div class="space-y-2">
+					<a href="/postings" class="text-sm font-medium text-slate-600 hover:text-slate-900">
+						← Back to Job Postings
+					</a>
+					<div class="flex flex-wrap items-center gap-3">
+						<h1 class="text-2xl font-bold tracking-tight text-slate-900">{ posting.Title }</h1>
+						<span class={ triageBadgeClass(posting.TriageStatus) }>
+							{ posting.TriageStatus.Label() }
+						</span>
+					</div>
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+						<a
+							href={ templ.SafeURL("/companies/" + posting.CompanyID) }
+							class="font-medium text-slate-900 hover:underline"
+						>
+							{ posting.CompanyName }
+						</a>
+						if posting.Location != "" {
+							<span>{ posting.Location }</span>
+						}
+						<span>Source: { formatSourceLabel(posting.Source) }</span>
+					</div>
+				</div>
+				if posting.ExternalURL != "" {
+					<a
+						href={ templ.SafeURL(posting.ExternalURL) }
+						target="_blank"
+						rel="noopener noreferrer"
+						class="inline-flex shrink-0 items-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+					>
+						Open original Job Posting ↗
+					</a>
+				}
+			</div>
+			<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+				<h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">Metadata</h2>
+				<dl class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+					<div>
+						<dt class="text-xs font-medium text-slate-500">Company</dt>
+						<dd class="mt-1 text-sm">
+							<a
+								href={ templ.SafeURL("/companies/" + posting.CompanyID) }
+								class="font-medium text-slate-900 hover:underline"
+							>
+								{ posting.CompanyName }
+							</a>
+						</dd>
+					</div>
+					<div>
+						<dt class="text-xs font-medium text-slate-500">Published</dt>
+						<dd class="mt-1 text-sm text-slate-900">
+							if posting.PublishedAt != nil {
+								{ posting.PublishedAt.Format("2006-01-02") }
+							} else {
+								<span class="text-slate-400">Not specified</span>
+							}
+						</dd>
+					</div>
+					<div>
+						<dt class="text-xs font-medium text-slate-500">Imported</dt>
+						<dd class="mt-1 text-sm text-slate-900">{ posting.ImportedAt.Format("2006-01-02 15:04 UTC") }</dd>
+					</div>
+				</dl>
+			</section>
+			<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+				<h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">
+					Preserved Description Snapshot
+				</h2>
+				if posting.Description != "" {
+					<div class="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+						{ posting.Description }
+					</div>
+				} else {
+					<p class="mt-4 text-sm text-slate-400">No description text was provided for this Job Posting.</p>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ JobPostingNotFoundPage(user auth.User, csrfToken string, message string) {
+	@Layout("Not Found — GoHunt", &user, csrfToken) {
+		<section class="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+			<h1 class="text-xl font-bold text-slate-900">Not found</h1>
+			<p class="mt-2 text-sm text-slate-600">{ message }</p>
+			<a
+				href="/postings"
+				class="mt-6 inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+			>
+				Back to Job Postings
+			</a>
+		</section>
+	}
+}
+
+func formatSourceLabel(source string) string {
+	switch source {
+	case arbeitsagentur.SourceName:
+		return "Agentur für Arbeit"
+	case jobposting.SourceManual:
+		return "Manual"
+	default:
+		return source
+	}
+}
+
+func triageBadgeClass(status jobposting.TriageStatus) string {
+	switch status {
+	case jobposting.StatusSaved:
+		return "inline-flex shrink-0 items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
+	case jobposting.StatusDismissed:
+		return "inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500"
+	default:
+		return "inline-flex shrink-0 items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700"
+	}
+}

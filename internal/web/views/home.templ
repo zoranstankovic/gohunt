@@ -11,8 +11,20 @@ templ Home(user auth.User, csrfToken string) {
 			</p>
 			<div class="mt-6 flex flex-wrap gap-3">
 				<a
-					href="/companies"
+					href="/search"
 					class="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+				>
+					Live Search
+				</a>
+				<a
+					href="/postings"
+					class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Job Postings
+				</a>
+				<a
+					href="/companies"
+					class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
 				>
 					Manage Companies
 				</a>

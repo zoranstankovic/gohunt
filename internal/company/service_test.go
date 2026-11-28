@@ -109,6 +109,37 @@ func (m *memoryStore) Delete(_ context.Context, userID, id string) error {
 	return nil
 }
 
+func (m *memoryStore) GetByExternalEmployerHash(_ context.Context, userID, hash string) (company.Company, error) {
+	for _, c := range m.companies {
+		if c.UserID == userID && c.ExternalEmployerHash == hash {
+			return c, nil
+		}
+	}
+	return company.Company{}, company.ErrNotFound
+}
+
+func (m *memoryStore) GetByNormalizedName(_ context.Context, userID, normalizedName string) (company.Company, error) {
+	for _, c := range m.companies {
+		if c.UserID == userID && c.NormalizedName == normalizedName {
+			return c, nil
+		}
+	}
+	return company.Company{}, company.ErrNotFound
+}
+
+func (m *memoryStore) SetExternalEmployerHash(_ context.Context, userID, id, hash string) (company.Company, error) {
+	existing, ok := m.companies[id]
+	if !ok || existing.UserID != userID {
+		return company.Company{}, company.ErrNotFound
+	}
+	if existing.ExternalEmployerHash == "" {
+		existing.ExternalEmployerHash = hash
+		existing.UpdatedAt = time.Now().UTC()
+		m.companies[id] = existing
+	}
+	return existing, nil
+}
+
 func TestService_CreateAndGetCompany(t *testing.T) {
 	svc := company.NewService(newMemoryStore())
 	ctx := context.Background()
@@ -286,5 +317,58 @@ func TestService_UpdateDeleteAndUserIsolation(t *testing.T) {
 	}
 	if _, err := svc.Get(ctx, "user-1", beta.ID); !errors.Is(err, company.ErrNotFound) {
 		t.Errorf("expected ErrNotFound after delete, got %v", err)
+	}
+}
+
+func TestService_ResolveOrCreateAutoMatchesHashThenNameAndIsolatesUsers(t *testing.T) {
+	svc := company.NewService(newMemoryStore())
+	ctx := context.Background()
+
+	// 1. Creates a new Company when neither hash nor normalized name exists
+	created, err := svc.ResolveOrCreate(ctx, "user-1", "  Nordlicht   Energie GmbH ", "hash-nordlicht-1")
+	if err != nil {
+		t.Fatalf("ResolveOrCreate (create) failed: %v", err)
+	}
+	if created.Name != "Nordlicht   Energie GmbH" || created.NormalizedName != "nordlicht energie gmbh" || created.ExternalEmployerHash != "hash-nordlicht-1" {
+		t.Fatalf("unexpected created Company: %+v", created)
+	}
+
+	// 2. Matches by external_employer_hash first even when the incoming display name changed
+	byHash, err := svc.ResolveOrCreate(ctx, "user-1", "Nordlicht Energy Group", "hash-nordlicht-1")
+	if err != nil {
+		t.Fatalf("ResolveOrCreate (by hash) failed: %v", err)
+	}
+	if byHash.ID != created.ID {
+		t.Errorf("expected match by external_employer_hash to return %s, got %s", created.ID, byHash.ID)
+	}
+
+	// 3. Matches manually-created Company by normalized_name and backfills external_employer_hash
+	manualCo, err := svc.Create(ctx, "user-1", company.Input{Name: "Example Retail Solutions GmbH"})
+	if err != nil {
+		t.Fatalf("seed manual company: %v", err)
+	}
+	byName, err := svc.ResolveOrCreate(ctx, "user-1", "  example  retail solutions gmbh ", "hash-retail-2")
+	if err != nil {
+		t.Fatalf("ResolveOrCreate (by name) failed: %v", err)
+	}
+	if byName.ID != manualCo.ID {
+		t.Errorf("expected match by normalized_name to return %s, got %s", manualCo.ID, byName.ID)
+	}
+	if byName.ExternalEmployerHash != "hash-retail-2" {
+		t.Errorf("expected external_employer_hash backfilled to %q, got %q", "hash-retail-2", byName.ExternalEmployerHash)
+	}
+
+	// 4. Per-User isolation: user-2 with same hash/name gets their own Company record
+	otherUserCo, err := svc.ResolveOrCreate(ctx, "user-2", "Nordlicht Energie GmbH", "hash-nordlicht-1")
+	if err != nil {
+		t.Fatalf("ResolveOrCreate (other user) failed: %v", err)
+	}
+	if otherUserCo.ID == created.ID || otherUserCo.UserID != "user-2" {
+		t.Errorf("expected distinct Company for user-2, got %+v", otherUserCo)
+	}
+
+	// 5. Blank name when unmatched returns ErrInvalidName
+	if _, err := svc.ResolveOrCreate(ctx, "user-1", "   ", "unknown-hash"); !errors.Is(err, company.ErrInvalidName) {
+		t.Errorf("expected ErrInvalidName when unmatched and name is blank, got %v", err)
 	}
 }
