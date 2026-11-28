@@ -57,15 +57,6 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
-// WithAPIKey overrides the X-API-Key header value.
-func WithAPIKey(apiKey string) Option {
-	return func(c *Client) {
-		if trimmed := strings.TrimSpace(apiKey); trimmed != "" {
-			c.apiKey = trimmed
-		}
-	}
-}
-
 // WithRateLimit configures the client's built-in token bucket rate limiter.
 // Positive rates require burst >= 1 (values < 1 are clamped to 1).
 func WithRateLimit(limit rate.Limit, burst int) Option {
@@ -135,8 +126,8 @@ func (c *Client) Search(ctx context.Context, params jobsource.SearchParams) (job
 	if params.IncludeTempAgency != nil {
 		q.Set("zeitarbeit", strconv.FormatBool(*params.IncludeTempAgency))
 	}
-	if params.PublishedDaysAgo > 0 {
-		q.Set("veroeffentlichtseit", strconv.Itoa(params.PublishedDaysAgo))
+	if params.PublishedDaysAgo != nil && *params.PublishedDaysAgo >= 0 {
+		q.Set("veroeffentlichtseit", strconv.Itoa(*params.PublishedDaysAgo))
 	}
 	q.Set("page", strconv.Itoa(page))
 	q.Set("size", strconv.Itoa(size))
@@ -155,21 +146,14 @@ func (c *Client) Search(ctx context.Context, params jobsource.SearchParams) (job
 	postings := make([]jobsource.ExternalPostingSummary, 0, len(payload.Stellenangebote))
 	for _, item := range payload.Stellenangebote {
 		refnr := strings.TrimSpace(item.RefNr)
-		title := firstNonEmpty(item.Titel, item.Beruf)
-		employerHash := firstNonEmpty(item.KundennummerHash, item.ArbeitgeberHash)
-		externalURL := strings.TrimSpace(item.ExterneURL)
-		if externalURL == "" && refnr != "" {
-			externalURL = canonicalDetailURL + url.PathEscape(refnr)
-		}
-
 		postings = append(postings, jobsource.ExternalPostingSummary{
 			ExternalID:           refnr,
 			Source:               SourceName,
-			Title:                title,
+			Title:                firstNonEmpty(item.Titel, item.Beruf),
 			CompanyName:          strings.TrimSpace(item.Arbeitgeber),
-			ExternalEmployerHash: employerHash,
+			ExternalEmployerHash: firstNonEmpty(item.KundennummerHash, item.ArbeitgeberHash),
 			Location:             formatLocation(item.Arbeitsort),
-			ExternalURL:          externalURL,
+			ExternalURL:          resolveExternalURL(refnr, item.ExterneURL),
 			PublishedAt:          parseDate(item.AktuelleVeroeffentlichungsdatum),
 		})
 	}
@@ -206,16 +190,12 @@ func (c *Client) GetDetails(ctx context.Context, externalID string) (jobsource.E
 		return jobsource.ExternalPostingDetail{}, err
 	}
 
-	var payload jobDetailsResponse
+	var payload postingDetailsResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return jobsource.ExternalPostingDetail{}, fmt.Errorf("%w: decode job details response: %v", jobsource.ErrInvalidResponse, err)
+		return jobsource.ExternalPostingDetail{}, fmt.Errorf("%w: decode posting details response: %v", jobsource.ErrInvalidResponse, err)
 	}
 
 	resolvedRefNr := firstNonEmpty(payload.Referenznummer, refnr)
-	externalURL := firstNonEmpty(payload.ExterneURL, payload.AllianzpartnerURL)
-	if externalURL == "" && resolvedRefNr != "" {
-		externalURL = canonicalDetailURL + url.PathEscape(resolvedRefNr)
-	}
 
 	var location string
 	for _, loc := range payload.Arbeitsorte {
@@ -228,15 +208,17 @@ func (c *Client) GetDetails(ctx context.Context, externalID string) (jobsource.E
 	publishedRaw := firstNonEmpty(payload.AktuelleVeroeffentlichungsdatum, payload.Veroeffentlichungszeitraum.Von)
 
 	return jobsource.ExternalPostingDetail{
-		ExternalID:           resolvedRefNr,
-		Source:               SourceName,
-		Title:                firstNonEmpty(payload.StellenangebotsTitel, payload.Titel, payload.Hauptberuf),
-		CompanyName:          strings.TrimSpace(payload.Arbeitgeber),
-		ExternalEmployerHash: firstNonEmpty(payload.ArbeitgeberKundennummerHash, payload.ArbeitgeberHash, payload.KundennummerHash),
-		Location:             location,
-		Description:          strings.TrimSpace(payload.StellenangebotsBeschreibung),
-		ExternalURL:          externalURL,
-		PublishedAt:          parseDate(publishedRaw),
+		ExternalPostingSummary: jobsource.ExternalPostingSummary{
+			ExternalID:           resolvedRefNr,
+			Source:               SourceName,
+			Title:                firstNonEmpty(payload.StellenangebotsTitel, payload.Titel, payload.Hauptberuf),
+			CompanyName:          strings.TrimSpace(payload.Arbeitgeber),
+			ExternalEmployerHash: firstNonEmpty(payload.ArbeitgeberKundennummerHash, payload.ArbeitgeberHash, payload.KundennummerHash),
+			Location:             location,
+			ExternalURL:          resolveExternalURL(resolvedRefNr, payload.ExterneURL, payload.AllianzpartnerURL),
+			PublishedAt:          parseDate(publishedRaw),
+		},
+		Description: firstNonEmpty(payload.Stellenbeschreibung, payload.StellenangebotsBeschreibung),
 	}, nil
 }
 
@@ -287,18 +269,25 @@ func mapStatusError(statusCode int, body []byte) error {
 
 	var sentinel error
 	switch {
-	case statusCode == http.StatusNotFound:
+	case statusCode == http.StatusNotFound || statusCode == http.StatusGone:
 		sentinel = jobsource.ErrNotFound
 	case statusCode == http.StatusTooManyRequests:
 		sentinel = jobsource.ErrRateLimited
-	default:
+	case statusCode >= 500 && statusCode <= 599:
 		sentinel = jobsource.ErrUpstream
 	}
 
-	if snippet != "" {
-		return fmt.Errorf("%w: status %d: %s", sentinel, statusCode, snippet)
+	if sentinel != nil {
+		if snippet != "" {
+			return fmt.Errorf("%w: status %d: %s", sentinel, statusCode, snippet)
+		}
+		return fmt.Errorf("%w: status %d", sentinel, statusCode)
 	}
-	return fmt.Errorf("%w: status %d", sentinel, statusCode)
+
+	if snippet != "" {
+		return fmt.Errorf("arbeitsagentur: unexpected HTTP status %d: %s", statusCode, snippet)
+	}
+	return fmt.Errorf("arbeitsagentur: unexpected HTTP status %d", statusCode)
 }
 
 type searchResponse struct {
@@ -327,11 +316,12 @@ type apiLocation struct {
 	Land   string `json:"land"`
 }
 
-type jobDetailsResponse struct {
+type postingDetailsResponse struct {
 	Referenznummer                  string               `json:"referenznummer"`
 	StellenangebotsTitel            string               `json:"stellenangebotsTitel"`
 	Titel                           string               `json:"titel"`
 	Hauptberuf                      string               `json:"hauptberuf"`
+	Stellenbeschreibung             string               `json:"stellenbeschreibung"`
 	StellenangebotsBeschreibung     string               `json:"stellenangebotsBeschreibung"`
 	Arbeitgeber                     string               `json:"arbeitgeber"`
 	ArbeitgeberKundennummerHash     string               `json:"arbeitgeberKundennummerHash"`
@@ -346,15 +336,11 @@ type jobDetailsResponse struct {
 
 type detailLocationItem struct {
 	Adresse *apiLocation `json:"adresse"`
-	PLZ     string       `json:"plz"`
-	Ort     string       `json:"ort"`
-	Region  string       `json:"region"`
-	Land    string       `json:"land"`
+	apiLocation
 }
 
 type dateRange struct {
 	Von string `json:"von"`
-	Bis string `json:"bis"`
 }
 
 func formatDetailLocation(item detailLocationItem) string {
@@ -363,12 +349,7 @@ func formatDetailLocation(item detailLocationItem) string {
 			return formatted
 		}
 	}
-	return formatLocation(apiLocation{
-		PLZ:    item.PLZ,
-		Ort:    item.Ort,
-		Region: item.Region,
-		Land:   item.Land,
-	})
+	return formatLocation(item.apiLocation)
 }
 
 func formatLocation(loc apiLocation) string {
@@ -387,6 +368,16 @@ func formatLocation(loc apiLocation) string {
 	default:
 		return land
 	}
+}
+
+func resolveExternalURL(refnr string, candidates ...string) string {
+	if u := firstNonEmpty(candidates...); u != "" {
+		return u
+	}
+	if refnr != "" {
+		return canonicalDetailURL + url.PathEscape(refnr)
+	}
+	return ""
 }
 
 func parseDate(raw string) *time.Time {

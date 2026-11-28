@@ -7,13 +7,13 @@ import (
 )
 
 var (
-	// ErrNotFound indicates the requested external Job Posting no longer exists (e.g. HTTP 404 / expired).
+	// ErrNotFound indicates the requested external Job Posting no longer exists (HTTP 404 or 410 Gone).
 	ErrNotFound = errors.New("external job posting not found")
 
 	// ErrRateLimited indicates the external Job Source throttled the request (HTTP 429).
 	ErrRateLimited = errors.New("external job source rate limited")
 
-	// ErrUpstream indicates a transient or unexpected upstream error (e.g. HTTP 5xx).
+	// ErrUpstream indicates a transient upstream server error (HTTP 5xx).
 	ErrUpstream = errors.New("external job source upstream error")
 
 	// ErrInvalidResponse indicates the external Job Source returned malformed or unreadable data.
@@ -36,7 +36,7 @@ type SearchParams struct {
 	Location          string
 	RadiusKm          int
 	IncludeTempAgency *bool
-	PublishedDaysAgo  int
+	PublishedDaysAgo  *int
 	Page              int
 	PageSize          int
 }
@@ -63,13 +63,6 @@ type ExternalPostingSummary struct {
 
 // ExternalPostingDetail is a normalized detailed view of a Job Posting including its full description.
 type ExternalPostingDetail struct {
-	ExternalID           string
-	Source               string
-	Title                string
-	CompanyName          string
-	ExternalEmployerHash string
-	Location             string
-	Description          string
-	ExternalURL          string
-	PublishedAt          *time.Time
+	ExternalPostingSummary
+	Description string
 }

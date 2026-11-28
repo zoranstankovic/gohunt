@@ -57,12 +57,13 @@ func TestClient_Search_MapsParamsAndPostings(t *testing.T) {
 	}
 
 	includeTemp := false
+	publishedDays := 14
 	res, err := src.Search(context.Background(), jobsource.SearchParams{
 		Query:             "Go Backend",
 		Location:          "Berlin",
 		RadiusKm:          25,
 		IncludeTempAgency: &includeTemp,
-		PublishedDaysAgo:  14,
+		PublishedDaysAgo:  &publishedDays,
 		Page:              2,
 		PageSize:          10,
 	})
@@ -174,6 +175,7 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 	client := arbeitsagentur.NewClient(
 		arbeitsagentur.WithBaseURL(srv.URL),
 		arbeitsagentur.WithHTTPClient(srv.Client()),
+		arbeitsagentur.WithRateLimit(rate.Inf, 1),
 	)
 
 	// Zero-value SearchParams uses default page=1, size=25 and omits optional filter params.
@@ -181,7 +183,7 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first page Search failed: %v", err)
 	}
-	if len(firstPage.Postings) != 2 || firstPage.TotalCount != 42 {
+	if len(firstPage.Postings) != 2 || firstPage.TotalCount != 42 || firstPage.Page != 2 || firstPage.PageSize != 10 {
 		t.Fatalf("unexpected first page result: %+v", firstPage)
 	}
 
@@ -195,16 +197,25 @@ func TestClient_Search_PaginationAndDefaults(t *testing.T) {
 		}
 	}
 
-	// Requesting a later empty page preserves requested page/size and returns an empty slice.
-	emptyPage, err := client.Search(context.Background(), jobsource.SearchParams{Page: 3, PageSize: 25})
+	// Requesting a later empty page where response omits page/size preserves requested page=3, size=25,
+	// and explicitly passing PublishedDaysAgo=0 sends veroeffentlichtseit=0.
+	today := 0
+	emptyPage, err := client.Search(context.Background(), jobsource.SearchParams{
+		PublishedDaysAgo: &today,
+		Page:             3,
+		PageSize:         25,
+	})
 	if err != nil {
 		t.Fatalf("empty page Search failed: %v", err)
 	}
 	if len(emptyPage.Postings) != 0 {
 		t.Errorf("expected 0 postings on empty page, got %d", len(emptyPage.Postings))
 	}
-	if requestedQueries[1]["page"] != "3" || requestedQueries[1]["size"] != "25" {
-		t.Errorf("expected page=3&size=25, got %v", requestedQueries[1])
+	if emptyPage.Page != 3 || emptyPage.PageSize != 25 || emptyPage.TotalCount != 0 {
+		t.Errorf("expected preserved page=3, size=25, total=0, got %+v", emptyPage)
+	}
+	if requestedQueries[1]["page"] != "3" || requestedQueries[1]["size"] != "25" || requestedQueries[1]["veroeffentlichtseit"] != "0" {
+		t.Errorf("expected page=3&size=25&veroeffentlichtseit=0, got %v", requestedQueries[1])
 	}
 }
 
@@ -275,6 +286,37 @@ func TestClient_GetDetails_EncodesRefNrAndMapsDetail(t *testing.T) {
 	}
 }
 
+func TestClient_GetDetails_SupportsStellenbeschreibungField(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{
+			"referenznummer": "10001-1002716922-S",
+			"titel": "Backend Developer",
+			"stellenbeschreibung": "Full description from stellenbeschreibung field.",
+			"arbeitgeber": "Beta Systems AG",
+			"arbeitsorte": [{"plz": "80331", "ort": "München"}]
+		}`))
+	}))
+	defer srv.Close()
+
+	client := arbeitsagentur.NewClient(
+		arbeitsagentur.WithBaseURL(srv.URL),
+		arbeitsagentur.WithHTTPClient(srv.Client()),
+	)
+
+	detail, err := client.GetDetails(context.Background(), "10001-1002716922-S")
+	if err != nil {
+		t.Fatalf("GetDetails failed: %v", err)
+	}
+	if detail.Description != "Full description from stellenbeschreibung field." {
+		t.Errorf("unexpected Description: %q", detail.Description)
+	}
+	if detail.Location != "80331 München" {
+		t.Errorf("unexpected flat arbeitsorte Location: %q", detail.Location)
+	}
+}
+
 func TestClient_ErrorMapping(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -286,6 +328,12 @@ func TestClient_ErrorMapping(t *testing.T) {
 			name:       "404 maps to ErrNotFound",
 			statusCode: http.StatusNotFound,
 			body:       `{"message":"not found"}`,
+			wantErr:    jobsource.ErrNotFound,
+		},
+		{
+			name:       "410 Gone maps to ErrNotFound",
+			statusCode: http.StatusGone,
+			body:       `{"message":"expired"}`,
 			wantErr:    jobsource.ErrNotFound,
 		},
 		{
@@ -314,43 +362,69 @@ func TestClient_ErrorMapping(t *testing.T) {
 		},
 	}
 
-	for _, tc := range tests {
-		t.Run("Search/"+tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tc.statusCode)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-
-			client := arbeitsagentur.NewClient(
-				arbeitsagentur.WithBaseURL(srv.URL),
-				arbeitsagentur.WithHTTPClient(srv.Client()),
-			)
-
-			_, err := client.Search(context.Background(), jobsource.SearchParams{Query: "Go"})
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("expected error matching %v, got %v", tc.wantErr, err)
-			}
-		})
-
-		t.Run("GetDetails/"+tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tc.statusCode)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-
-			client := arbeitsagentur.NewClient(
-				arbeitsagentur.WithBaseURL(srv.URL),
-				arbeitsagentur.WithHTTPClient(srv.Client()),
-			)
-
-			_, err := client.GetDetails(context.Background(), "10000-1198161769-S")
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("expected error matching %v, got %v", tc.wantErr, err)
-			}
-		})
+	ops := []struct {
+		name string
+		call func(c *arbeitsagentur.Client) error
+	}{
+		{
+			name: "Search",
+			call: func(c *arbeitsagentur.Client) error {
+				_, err := c.Search(context.Background(), jobsource.SearchParams{Query: "Go"})
+				return err
+			},
+		},
+		{
+			name: "GetDetails",
+			call: func(c *arbeitsagentur.Client) error {
+				_, err := c.GetDetails(context.Background(), "10000-1198161769-S")
+				return err
+			},
+		},
 	}
+
+	for _, tc := range tests {
+		for _, op := range ops {
+			t.Run(op.name+"/"+tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(tc.statusCode)
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer srv.Close()
+
+				client := arbeitsagentur.NewClient(
+					arbeitsagentur.WithBaseURL(srv.URL),
+					arbeitsagentur.WithHTTPClient(srv.Client()),
+				)
+
+				err := op.call(client)
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("expected error matching %v, got %v", tc.wantErr, err)
+				}
+			})
+		}
+	}
+
+	// Non-retryable 4xx (e.g. 403 Forbidden) returns an error without matching transient ErrUpstream.
+	t.Run("403 does not match transient ErrUpstream", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+		}))
+		defer srv.Close()
+
+		client := arbeitsagentur.NewClient(
+			arbeitsagentur.WithBaseURL(srv.URL),
+			arbeitsagentur.WithHTTPClient(srv.Client()),
+		)
+
+		_, err := client.Search(context.Background(), jobsource.SearchParams{Query: "Go"})
+		if err == nil {
+			t.Fatal("expected error for 403 Forbidden, got nil")
+		}
+		if errors.Is(err, jobsource.ErrUpstream) || errors.Is(err, jobsource.ErrNotFound) || errors.Is(err, jobsource.ErrRateLimited) {
+			t.Fatalf("403 Forbidden should not match transient/not-found/rate-limited sentinels, got %v", err)
+		}
+	})
 }
 
 func TestClient_RateLimiter_ThrottlesRequests(t *testing.T) {
@@ -390,43 +464,86 @@ func TestClient_RateLimiter_ThrottlesRequests(t *testing.T) {
 
 func TestClient_RateLimiter_RespectsContextCancellation(t *testing.T) {
 	emptyFixture := loadFixture(t, "search_empty.json")
-	var hits atomic.Int32
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(emptyFixture)
-	}))
-	defer srv.Close()
+	t.Run("timeout shorter than wait duration", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(emptyFixture)
+		}))
+		defer srv.Close()
 
-	// 0.5 req/s (2s per token), burst 1 => 2nd request must wait ~2s unless ctx expires first.
-	client := arbeitsagentur.NewClient(
-		arbeitsagentur.WithBaseURL(srv.URL),
-		arbeitsagentur.WithHTTPClient(srv.Client()),
-		arbeitsagentur.WithRateLimit(rate.Limit(0.5), 1),
-	)
+		// 0.5 req/s (2s per token), burst 1 => 2nd request must wait ~2s unless ctx expires first.
+		client := arbeitsagentur.NewClient(
+			arbeitsagentur.WithBaseURL(srv.URL),
+			arbeitsagentur.WithHTTPClient(srv.Client()),
+			arbeitsagentur.WithRateLimit(rate.Limit(0.5), 1),
+		)
 
-	if _, err := client.Search(context.Background(), jobsource.SearchParams{Query: "Go"}); err != nil {
-		t.Fatalf("first Search failed: %v", err)
-	}
+		if _, err := client.Search(context.Background(), jobsource.SearchParams{Query: "Go"}); err != nil {
+			t.Fatalf("first Search failed: %v", err)
+		}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
 
-	start := time.Now()
-	_, err := client.Search(ctx, jobsource.SearchParams{Query: "Go"})
-	elapsed := time.Since(start)
+		start := time.Now()
+		_, err := client.Search(ctx, jobsource.SearchParams{Query: "Go"})
+		elapsed := time.Since(start)
 
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected context.DeadlineExceeded from throttled request, got %v", err)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Errorf("expected prompt cancellation on ctx.Done(), took %v", elapsed)
-	}
-	if hits.Load() != 1 {
-		t.Errorf("expected cancelled request not to reach server; hits=%d", hits.Load())
-	}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded from throttled request, got %v", err)
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Errorf("expected prompt cancellation on ctx.Done(), took %v", elapsed)
+		}
+		if hits.Load() != 1 {
+			t.Errorf("expected cancelled request not to reach server; hits=%d", hits.Load())
+		}
+	})
+
+	t.Run("explicit cancel while actively waiting in limiter", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(emptyFixture)
+		}))
+		defer srv.Close()
+
+		client := arbeitsagentur.NewClient(
+			arbeitsagentur.WithBaseURL(srv.URL),
+			arbeitsagentur.WithHTTPClient(srv.Client()),
+			arbeitsagentur.WithRateLimit(rate.Limit(0.5), 1),
+		)
+
+		if _, err := client.Search(context.Background(), jobsource.SearchParams{Query: "Go"}); err != nil {
+			t.Fatalf("first Search failed: %v", err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(40 * time.Millisecond)
+			cancel()
+		}()
+
+		start := time.Now()
+		_, err := client.Search(ctx, jobsource.SearchParams{Query: "Go"})
+		elapsed := time.Since(start)
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled while waiting in limiter, got %v", err)
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Errorf("expected prompt return after cancel, took %v", elapsed)
+		}
+		if hits.Load() != 1 {
+			t.Errorf("expected cancelled request not to reach server; hits=%d", hits.Load())
+		}
+	})
 }
 
 func TestClient_ContextCancellation_InFlightRequest(t *testing.T) {
