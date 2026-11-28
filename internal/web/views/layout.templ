@@ -1,0 +1,24 @@
+package views
+
+templ Layout(title string) {
+	<!DOCTYPE html>
+	<html lang="en" class="h-full bg-slate-50 text-slate-900 antialiased">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>{ title }</title>
+			<link rel="stylesheet" href="/static/css/output.css"/>
+		</head>
+		<body class="min-h-full flex flex-col">
+			<header class="border-b border-slate-200 bg-white">
+				<div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
+					<a href="/" class="text-lg font-semibold tracking-tight text-slate-900">GoHunt</a>
+					<span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">MVP</span>
+				</div>
+			</header>
+			<main class="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}

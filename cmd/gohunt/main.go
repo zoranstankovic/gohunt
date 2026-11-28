@@ -1,0 +1,64 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/labstack/echo/v5"
+
+	"github.com/zoranstankovic/gohunt/internal/config"
+	"github.com/zoranstankovic/gohunt/internal/db"
+	"github.com/zoranstankovic/gohunt/internal/server"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
+
+	if err := run(logger); err != nil {
+		logger.Error("application exited with error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		return err
+	}
+
+	e := server.New(pool, os.DirFS("web/static"))
+
+	sc := echo.StartConfig{
+		Address:         ":" + cfg.Port,
+		HideBanner:      true,
+		GracefulTimeout: 10 * time.Second,
+	}
+
+	logger.Info("starting GoHunt server", "port", cfg.Port, "env", cfg.Env)
+	if err := sc.Start(ctx, e); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+
+	logger.Info("server stopped cleanly")
+	return nil
+}

@@ -1,0 +1,7 @@
+.git
+.env
+.env.local
+bin/
+tmp/
+web/static/css/output.css
+*.out

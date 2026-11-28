@@ -1,0 +1,22 @@
+# Binaries and build artifacts
+/bin/
+/tmp/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Local environment
+.env
+.env.local
+
+# Generated CSS
+web/static/css/output.css
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
