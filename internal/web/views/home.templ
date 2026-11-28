@@ -9,6 +9,14 @@ templ Home(user auth.User, csrfToken string) {
 			<p class="mt-2 text-sm text-slate-600">
 				Personal workspace for discovering Job Postings, managing target Companies, and tracking Applications.
 			</p>
+			<div class="mt-6 flex flex-wrap gap-3">
+				<a
+					href="/companies"
+					class="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+				>
+					Manage Companies
+				</a>
+			</div>
 		</section>
 	}
 }

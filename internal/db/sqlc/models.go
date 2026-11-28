@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Company struct {
+	ID                   pgtype.UUID        `json:"id"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	Name                 string             `json:"name"`
+	NormalizedName       string             `json:"normalized_name"`
+	ExternalEmployerHash pgtype.Text        `json:"external_employer_hash"`
+	AtsName              pgtype.Text        `json:"ats_name"`
+	CareersUrl           pgtype.Text        `json:"careers_url"`
+	WebsiteUrl           pgtype.Text        `json:"website_url"`
+	Notes                pgtype.Text        `json:"notes"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Session struct {
 	ID        pgtype.UUID        `json:"id"`
 	UserID    pgtype.UUID        `json:"user_id"`

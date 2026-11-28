@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/web/views"
 )
 
@@ -26,10 +27,20 @@ type AuthService interface {
 	ValidateSession(ctx context.Context, rawToken string) (auth.User, error)
 }
 
+// CompanyService defines per-User Company CRUD operations used by HTTP handlers.
+type CompanyService interface {
+	Create(ctx context.Context, userID string, input company.Input) (company.Company, error)
+	Get(ctx context.Context, userID, id string) (company.Company, error)
+	List(ctx context.Context, userID, query string) ([]company.Company, error)
+	Update(ctx context.Context, userID, id string, input company.Input) (company.Company, error)
+	Delete(ctx context.Context, userID, id string) error
+}
+
 // Dependencies holds the collaborators and configuration needed to construct the HTTP server.
 type Dependencies struct {
 	Pinger        DBPinger
 	Auth          AuthService
+	Companies     CompanyService
 	StaticFS      fs.FS
 	SecureCookies bool
 }
@@ -67,6 +78,18 @@ func New(deps Dependencies) *echo.Echo {
 		return render(c, http.StatusOK, views.Home(user, csrfTokenFromContext(c)))
 	})
 	protected.POST("/logout", ah.logout)
+
+	if deps.Companies != nil {
+		ch := &companyHandlers{companies: deps.Companies}
+		protected.GET("/companies", ch.list)
+		protected.GET("/companies/new", ch.showNew)
+		protected.POST("/companies", ch.create)
+		protected.GET("/companies/:id", ch.show)
+		protected.GET("/companies/:id/edit", ch.showEdit)
+		protected.POST("/companies/:id", ch.update)
+		protected.DELETE("/companies/:id", ch.delete)
+		protected.POST("/companies/:id/delete", ch.delete)
+	}
 
 	return e
 }

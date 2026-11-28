@@ -1,2 +1,83 @@
 @import "tailwindcss";
 @source "../../../internal/web/views/**/*.templ";
+
+/* Responsive data table with sticky headers and stacked container layout */
+.companies-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.companies-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.companies-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+@container (width < 600px) {
+  .companies-table,
+  .companies-table thead,
+  .companies-table tbody,
+  .companies-table tr,
+  .companies-table th,
+  .companies-table td {
+    display: block;
+  }
+
+  .companies-table thead {
+    display: none;
+  }
+
+  .companies-table tbody tr {
+    margin-block-end: 0.75rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.75rem;
+    background: #ffffff;
+    overflow: hidden;
+  }
+
+  .companies-table tbody th {
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .companies-table {
+    --label-ats: "ATS";
+    --label-careers: "Careers board";
+    --label-actions: "Actions";
+  }
+
+  .companies-table td:nth-child(2)::before {
+    content: var(--label-ats) ": ";
+    font-weight: 600;
+    color: #475569;
+  }
+
+  .companies-table td:nth-child(3)::before {
+    content: var(--label-careers) ": ";
+    font-weight: 600;
+    color: #475569;
+  }
+
+  .companies-table td:nth-child(4)::before {
+    content: var(--label-actions) ": ";
+    font-weight: 600;
+    color: #475569;
+  }
+}
+
+/* Defer validation error styling until user interacts with the field */
+.field-input:user-invalid {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+
+.field-input:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 2px;
+}
