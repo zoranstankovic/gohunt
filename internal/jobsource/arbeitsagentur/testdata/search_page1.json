@@ -1,0 +1,110 @@
+{
+  "ergebnisliste": [
+    {
+      "stellenangebotsart": "ARBEIT",
+      "stellenangebotsTitel": "Java Softwareentwickler (m/w/d)",
+      "quereinstiegGeeignet": false,
+      "arbeitszeitSchichtNachtWochenende": false,
+      "arbeitszeitTeilzeitAbend": false,
+      "arbeitszeitTeilzeitNachmittag": false,
+      "arbeitszeitTeilzeitVormittag": false,
+      "arbeitszeitTeilzeitFlexibel": false,
+      "arbeitszeitVollzeit": false,
+      "eintrittszeitraum": {
+        "von": "2026-11-26"
+      },
+      "verguetungsangabe": "KEINE_ANGABEN",
+      "vertragsdauer": "KEINE_ANGABE",
+      "istGeringfuegigeBeschaeftigung": false,
+      "stellenlokationen": [
+        {
+          "adresse": {
+            "plz": "10178",
+            "ort": "Berlin",
+            "region": "BERLIN",
+            "land": "DEUTSCHLAND"
+          },
+          "breite": 52.5210906,
+          "laenge": 13.4099785
+        }
+      ],
+      "homeofficemoeglich": true,
+      "homeofficetyp": "NACH_VEREINBARUNG",
+      "chiffrenummer": "267284",
+      "veroeffentlichungszeitraum": {
+        "von": "2026-11-26"
+      },
+      "datumErsteVeroeffentlichung": "2026-11-26",
+      "aenderungsdatum": "2026-11-26T07:06:51.457",
+      "externeURL": "https://jobs.partner.example/jobsuche/p267284?utm_source=arbeitsagentur",
+      "hauptberuf": "Anwendungsprogrammierer/in",
+      "firma": "Example Retail Solutions GmbH",
+      "referenznummer": "13644-267284-S",
+      "entfernung": 2,
+      "alleBerufe": [
+        "Anwendungsprogrammierer/in"
+      ]
+    },
+    {
+      "stellenangebotsart": "ARBEIT",
+      "stellenangebotsTitel": "Backend-Softwareentwickler Python (m/w/d)",
+      "arbeitszeitVollzeit": true,
+      "eintrittszeitraum": {
+        "von": "2026-11-24"
+      },
+      "verguetungsangabe": "KEINE_ANGABEN",
+      "vertragsdauer": "UNBEFRISTET",
+      "stellenlokationen": [
+        {
+          "adresse": {
+            "strasse": "Musterstr.",
+            "hausnummer": "17 a",
+            "plz": "10115",
+            "ort": "Berlin",
+            "region": "BERLIN",
+            "land": "DEUTSCHLAND"
+          },
+          "breite": 52.531859778,
+          "laenge": 13.389898293
+        }
+      ],
+      "homeofficemoeglich": true,
+      "homeofficetyp": "NACH_VEREINBARUNG",
+      "veroeffentlichungszeitraum": {
+        "von": "2026-11-24"
+      },
+      "datumErsteVeroeffentlichung": "2026-11-24",
+      "aenderungsdatum": "2026-11-24T15:53:53.336",
+      "hauptberuf": "Softwareentwickler/in",
+      "firma": "Nordlicht Energie GmbH",
+      "arbeitgeberKundennummerHash": "anonHashDirectEmployer001=",
+      "referenznummer": "10001-1004064225-S",
+      "entfernung": 3,
+      "alleBerufe": [
+        "Softwareentwickler/in"
+      ]
+    }
+  ],
+  "maxErgebnisse": 70,
+  "page": 1,
+  "size": 2,
+  "woOutput": {
+    "bereinigterOrt": "Berlin",
+    "suchmodus": "UMKREISSUCHE",
+    "koordinaten": [
+      {
+        "lat": 52.5112613,
+        "lon": 13.4255145
+      }
+    ]
+  },
+  "facetten": {
+    "zeitarbeit": {
+      "counts": {
+        "false": 70,
+        "true": 3
+      },
+      "maxCount": 73
+    }
+  }
+}

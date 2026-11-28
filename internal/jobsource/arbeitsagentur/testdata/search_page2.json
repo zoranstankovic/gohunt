@@ -1,0 +1,100 @@
+{
+  "ergebnisliste": [
+    {
+      "stellenangebotsart": "ARBEIT",
+      "stellenangebotsTitel": "",
+      "weitereBerufe": [
+        "Softwareentwickler:in",
+        "Java-Entwickler:in"
+      ],
+      "arbeitszeitVollzeit": true,
+      "eintrittszeitraum": {
+        "von": "2026-11-17"
+      },
+      "verguetungsangabe": "JAHRESGEHALT",
+      "artDerVerguetung": "GEHALTSSPANNE",
+      "gehaltsspanneVon": 40000,
+      "gehaltsspanneBis": 65000,
+      "vertragsdauer": "UNBEFRISTET",
+      "stellenlokationen": [
+        {
+          "adresse": {
+            "ort": "Berlin",
+            "region": "BERLIN",
+            "land": "DEUTSCHLAND"
+          },
+          "breite": 52.492683225000064,
+          "laenge": 13.402575263000074
+        }
+      ],
+      "veroeffentlichungszeitraum": {
+        "von": "2026-11-17"
+      },
+      "datumErsteVeroeffentlichung": "2026-11-17",
+      "aenderungsdatum": "2026-11-17T10:22:03.331",
+      "hauptberuf": "Softwareentwickler/in",
+      "alternativBeruf1": "Backend-Entwickler/in",
+      "firma": "CloudCraft Systems GmbH",
+      "arbeitgeberKundennummerHash": "anonHashPage2Employer001=",
+      "referenznummer": "10001-1004024975-S",
+      "entfernung": 3,
+      "alleBerufe": [
+        "Softwareentwickler/in",
+        "Backend-Entwickler/in"
+      ]
+    },
+    {
+      "stellenangebotsart": "ARBEIT",
+      "stellenangebotsTitel": "Softwareentwickler m/w/d - Plattform",
+      "quereinstiegGeeignet": false,
+      "arbeitszeitTeilzeitVormittag": true,
+      "arbeitszeitVollzeit": true,
+      "eintrittszeitraum": {
+        "von": "2026-11-27"
+      },
+      "verguetungsangabe": "STUNDENLOHN",
+      "artDerVerguetung": "FESTGEHALT",
+      "festgehalt": 23.0,
+      "vertragsdauer": "UNBEFRISTET",
+      "istGeringfuegigeBeschaeftigung": false,
+      "stellenlokationen": [
+        {
+          "adresse": {
+            "plz": "12163",
+            "ort": "Berlin",
+            "region": "BERLIN",
+            "land": "DEUTSCHLAND"
+          },
+          "breite": 52.462501889,
+          "laenge": 13.31995116
+        }
+      ],
+      "veroeffentlichungszeitraum": {
+        "von": "2026-11-27"
+      },
+      "datumErsteVeroeffentlichung": "2026-11-27",
+      "aenderungsdatum": "2026-11-27T14:11:08.547",
+      "hauptberuf": "Softwareentwickler/in",
+      "firma": "Beispiel IT Beratung GmbH & Co. KG",
+      "arbeitgeberKundennummerHash": "anonHashPage2Employer002=",
+      "referenznummer": "12016-10005930098-S",
+      "entfernung": 9,
+      "alleBerufe": [
+        "Softwareentwickler/in"
+      ]
+    }
+  ],
+  "maxErgebnisse": 70,
+  "page": 2,
+  "size": 2,
+  "woOutput": {
+    "bereinigterOrt": "Berlin",
+    "suchmodus": "UMKREISSUCHE",
+    "koordinaten": [
+      {
+        "lat": 52.5112613,
+        "lon": 13.4255145
+      }
+    ]
+  }
+}
