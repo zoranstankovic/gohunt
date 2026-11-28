@@ -345,6 +345,7 @@ func TestCSRF_RejectsPostWithoutValidToken(t *testing.T) {
 		StaticFS: fstest.MapFS{},
 	})
 
+	// Missing token
 	form := url.Values{
 		"email":    {"eve@example.com"},
 		"password": {"super-secret-password"},
@@ -356,5 +357,25 @@ func TestCSRF_RejectsPostWithoutValidToken(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest && rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 400 or 403 when CSRF token is missing, got %d", rec.Code)
+	}
+
+	// Mismatched/invalid token with valid cookie
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/register", nil))
+	_, csrfCookie := extractCSRF(t, getRec)
+
+	badForm := url.Values{
+		"email":    {"eve@example.com"},
+		"password": {"super-secret-password"},
+		"_csrf":    {"invalid-token-value"},
+	}
+	badReq := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(badForm.Encode()))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badReq.AddCookie(csrfCookie)
+	badRec := httptest.NewRecorder()
+	e.ServeHTTP(badRec, badReq)
+
+	if badRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when CSRF token is invalid, got %d", badRec.Code)
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -36,18 +37,21 @@ func requireAuth(authSvc AuthService, secureCookies bool) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			if authSvc == nil {
-				return redirectToLogin(c)
+				return redirect(c, "/login")
 			}
 
 			cookie, err := c.Cookie(SessionCookieName)
 			if err != nil || cookie.Value == "" {
-				return redirectToLogin(c)
+				return redirect(c, "/login")
 			}
 
 			user, err := authSvc.ValidateSession(c.Request().Context(), cookie.Value)
 			if err != nil {
-				clearSessionCookie(c, secureCookies)
-				return redirectToLogin(c)
+				if errors.Is(err, auth.ErrSessionNotFound) {
+					clearSessionCookie(c, secureCookies)
+					return redirect(c, "/login")
+				}
+				return err
 			}
 
 			ctx := auth.WithUser(c.Request().Context(), user)
@@ -57,12 +61,12 @@ func requireAuth(authSvc AuthService, secureCookies bool) echo.MiddlewareFunc {
 	}
 }
 
-func redirectToLogin(c *echo.Context) error {
+func redirect(c *echo.Context, target string) error {
 	if isHTMXRequest(c) {
-		c.Response().Header().Set("HX-Redirect", "/login")
+		c.Response().Header().Set("HX-Redirect", target)
 		return c.NoContent(http.StatusOK)
 	}
-	return c.Redirect(http.StatusSeeOther, "/login")
+	return c.Redirect(http.StatusSeeOther, target)
 }
 
 func isHTMXRequest(c *echo.Context) bool {

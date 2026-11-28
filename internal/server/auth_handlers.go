@@ -42,7 +42,7 @@ func (h *authHandlers) register(c *echo.Context) error {
 	}
 
 	setSessionCookie(c, sess, h.secureCookies)
-	return redirectAfterAuth(c, "/")
+	return redirect(c, "/")
 }
 
 func (h *authHandlers) showLogin(c *echo.Context) error {
@@ -72,7 +72,7 @@ func (h *authHandlers) login(c *echo.Context) error {
 	}
 
 	setSessionCookie(c, sess, h.secureCookies)
-	return redirectAfterAuth(c, "/")
+	return redirect(c, "/")
 }
 
 func (h *authHandlers) logout(c *echo.Context) error {
@@ -82,7 +82,7 @@ func (h *authHandlers) logout(c *echo.Context) error {
 		}
 	}
 	clearSessionCookie(c, h.secureCookies)
-	return redirectToLogin(c)
+	return redirect(c, "/login")
 }
 
 func (h *authHandlers) isAuthenticated(c *echo.Context) bool {
@@ -119,14 +119,6 @@ func clearSessionCookie(c *echo.Context, secure bool) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
 	})
-}
-
-func redirectAfterAuth(c *echo.Context, target string) error {
-	if isHTMXRequest(c) {
-		c.Response().Header().Set("HX-Redirect", target)
-		return c.NoContent(http.StatusOK)
-	}
-	return c.Redirect(http.StatusSeeOther, target)
 }
 
 func mapAuthError(err error) (int, string) {
