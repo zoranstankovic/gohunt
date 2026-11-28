@@ -11,6 +11,8 @@ import (
 
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
+	"github.com/zoranstankovic/gohunt/internal/jobsource"
 	"github.com/zoranstankovic/gohunt/internal/web/views"
 )
 
@@ -36,11 +38,22 @@ type CompanyService interface {
 	Delete(ctx context.Context, userID, id string) error
 }
 
+// JobPostingService defines per-User Job Posting search, import, manual entry, and query operations.
+type JobPostingService interface {
+	SearchExternal(ctx context.Context, userID string, params jobsource.SearchParams) (jobposting.ExternalSearchResult, error)
+	ImportExternal(ctx context.Context, userID, externalID string) (jobposting.ImportResult, error)
+	CreateManual(ctx context.Context, userID string, input jobposting.ManualInput) (jobposting.JobPosting, error)
+	Get(ctx context.Context, userID, id string) (jobposting.JobPosting, error)
+	ListByUser(ctx context.Context, userID string) ([]jobposting.JobPosting, error)
+	ListByCompany(ctx context.Context, userID, companyID string) ([]jobposting.JobPosting, error)
+}
+
 // Dependencies holds the collaborators and configuration needed to construct the HTTP server.
 type Dependencies struct {
 	Pinger        DBPinger
 	Auth          AuthService
 	Companies     CompanyService
+	JobPostings   JobPostingService
 	StaticFS      fs.FS
 	SecureCookies bool
 }
@@ -80,7 +93,10 @@ func New(deps Dependencies) *echo.Echo {
 	protected.POST("/logout", ah.logout)
 
 	if deps.Companies != nil {
-		ch := &companyHandlers{companies: deps.Companies}
+		ch := &companyHandlers{
+			companies:   deps.Companies,
+			jobPostings: deps.JobPostings,
+		}
 		protected.GET("/companies", ch.list)
 		protected.GET("/companies/new", ch.showNew)
 		protected.POST("/companies", ch.create)
@@ -89,6 +105,21 @@ func New(deps Dependencies) *echo.Echo {
 		protected.POST("/companies/:id", ch.update)
 		protected.DELETE("/companies/:id", ch.delete)
 		protected.POST("/companies/:id/delete", ch.delete)
+	}
+
+	if deps.JobPostings != nil {
+		sh := &searchHandlers{postings: deps.JobPostings}
+		protected.GET("/search", sh.show)
+		protected.POST("/search/import", sh.importPosting)
+
+		jh := &jobPostingHandlers{
+			postings:  deps.JobPostings,
+			companies: deps.Companies,
+		}
+		protected.GET("/postings", jh.list)
+		protected.GET("/postings/new", jh.showNew)
+		protected.POST("/postings", jh.create)
+		protected.GET("/postings/:id", jh.show)
 	}
 
 	return e

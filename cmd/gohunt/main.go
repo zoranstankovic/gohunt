@@ -16,6 +16,8 @@ import (
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/config"
 	"github.com/zoranstankovic/gohunt/internal/db"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
+	"github.com/zoranstankovic/gohunt/internal/jobsource/arbeitsagentur"
 	"github.com/zoranstankovic/gohunt/internal/server"
 )
 
@@ -52,11 +54,15 @@ func run(logger *slog.Logger) error {
 	authService := auth.NewService(authStore, 0)
 	companyStore := company.NewPostgresStore(pool)
 	companyService := company.NewService(companyStore)
+	aaClient := arbeitsagentur.NewClient()
+	postingStore := jobposting.NewPostgresStore(pool)
+	postingService := jobposting.NewService(postingStore, companyService, aaClient)
 
 	e := server.New(server.Dependencies{
 		Pinger:        pool,
 		Auth:          authService,
 		Companies:     companyService,
+		JobPostings:   postingService,
 		StaticFS:      os.DirFS("web/static"),
 		SecureCookies: cfg.Env == "production",
 	})

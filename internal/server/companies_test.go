@@ -114,6 +114,37 @@ func (f *fakeCompanyStore) Delete(_ context.Context, userID, id string) error {
 	return nil
 }
 
+func (f *fakeCompanyStore) GetByExternalEmployerHash(_ context.Context, userID, hash string) (company.Company, error) {
+	for _, c := range f.companies {
+		if c.UserID == userID && c.ExternalEmployerHash == hash {
+			return c, nil
+		}
+	}
+	return company.Company{}, company.ErrNotFound
+}
+
+func (f *fakeCompanyStore) GetByNormalizedName(_ context.Context, userID, normalizedName string) (company.Company, error) {
+	for _, c := range f.companies {
+		if c.UserID == userID && c.NormalizedName == normalizedName {
+			return c, nil
+		}
+	}
+	return company.Company{}, company.ErrNotFound
+}
+
+func (f *fakeCompanyStore) SetExternalEmployerHash(_ context.Context, userID, id, hash string) (company.Company, error) {
+	existing, ok := f.companies[id]
+	if !ok || existing.UserID != userID {
+		return company.Company{}, company.ErrNotFound
+	}
+	if existing.ExternalEmployerHash == "" {
+		existing.ExternalEmployerHash = hash
+		existing.UpdatedAt = time.Now().UTC()
+		f.companies[id] = existing
+	}
+	return existing, nil
+}
+
 func registerUserAndCookie(t *testing.T, authSvc *auth.Service, email string) (auth.User, *http.Cookie) {
 	t.Helper()
 	user, sess, err := authSvc.Register(context.Background(), email, "strong-secret-password")

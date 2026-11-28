@@ -22,6 +22,23 @@ type Company struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
+type JobPosting struct {
+	ID           pgtype.UUID        `json:"id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	CompanyID    pgtype.UUID        `json:"company_id"`
+	Source       string             `json:"source"`
+	ExternalID   pgtype.Text        `json:"external_id"`
+	Title        string             `json:"title"`
+	Location     pgtype.Text        `json:"location"`
+	Description  string             `json:"description"`
+	ExternalUrl  pgtype.Text        `json:"external_url"`
+	TriageStatus string             `json:"triage_status"`
+	PublishedAt  pgtype.Timestamptz `json:"published_at"`
+	ImportedAt   pgtype.Timestamptz `json:"imported_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Session struct {
 	ID        pgtype.UUID        `json:"id"`
 	UserID    pgtype.UUID        `json:"user_id"`

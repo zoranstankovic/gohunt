@@ -72,6 +72,65 @@ func (p *PostgresStore) GetByID(ctx context.Context, userID, id string) (Company
 	return fromSQLC(row), nil
 }
 
+func (p *PostgresStore) GetByExternalEmployerHash(ctx context.Context, userID, hash string) (Company, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return Company{}, fmt.Errorf("parse user id %q: %w", userID, err)
+	}
+	row, err := p.queries.GetCompanyByExternalEmployerHash(ctx, sqlc.GetCompanyByExternalEmployerHashParams{
+		UserID:               uid,
+		ExternalEmployerHash: nullableText(hash),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Company{}, ErrNotFound
+		}
+		return Company{}, fmt.Errorf("get company by external employer hash: %w", err)
+	}
+	return fromSQLC(row), nil
+}
+
+func (p *PostgresStore) GetByNormalizedName(ctx context.Context, userID, normalizedName string) (Company, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return Company{}, fmt.Errorf("parse user id %q: %w", userID, err)
+	}
+	row, err := p.queries.GetCompanyByNormalizedName(ctx, sqlc.GetCompanyByNormalizedNameParams{
+		UserID:         uid,
+		NormalizedName: normalizedName,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Company{}, ErrNotFound
+		}
+		return Company{}, fmt.Errorf("get company by normalized name: %w", err)
+	}
+	return fromSQLC(row), nil
+}
+
+func (p *PostgresStore) SetExternalEmployerHash(ctx context.Context, userID, id, hash string) (Company, error) {
+	cid, err := parseUUID(id)
+	if err != nil {
+		return Company{}, ErrNotFound
+	}
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return Company{}, fmt.Errorf("parse user id %q: %w", userID, err)
+	}
+	row, err := p.queries.SetCompanyExternalEmployerHash(ctx, sqlc.SetCompanyExternalEmployerHashParams{
+		ID:                   cid,
+		UserID:               uid,
+		ExternalEmployerHash: nullableText(hash),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Company{}, ErrNotFound
+		}
+		return Company{}, fmt.Errorf("set company external employer hash: %w", err)
+	}
+	return fromSQLC(row), nil
+}
+
 func (p *PostgresStore) ListByUser(ctx context.Context, userID string) ([]Company, error) {
 	uid, err := parseUUID(userID)
 	if err != nil {

@@ -83,6 +83,38 @@ func (q *Queries) DeleteCompany(ctx context.Context, arg DeleteCompanyParams) (i
 	return result.RowsAffected(), nil
 }
 
+const getCompanyByExternalEmployerHash = `-- name: GetCompanyByExternalEmployerHash :one
+SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
+FROM companies
+WHERE user_id = $1 AND external_employer_hash = $2
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+`
+
+type GetCompanyByExternalEmployerHashParams struct {
+	UserID               pgtype.UUID `json:"user_id"`
+	ExternalEmployerHash pgtype.Text `json:"external_employer_hash"`
+}
+
+func (q *Queries) GetCompanyByExternalEmployerHash(ctx context.Context, arg GetCompanyByExternalEmployerHashParams) (Company, error) {
+	row := q.db.QueryRow(ctx, getCompanyByExternalEmployerHash, arg.UserID, arg.ExternalEmployerHash)
+	var i Company
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.ExternalEmployerHash,
+		&i.AtsName,
+		&i.CareersUrl,
+		&i.WebsiteUrl,
+		&i.Notes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getCompanyByID = `-- name: GetCompanyByID :one
 SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
 FROM companies
@@ -96,6 +128,36 @@ type GetCompanyByIDParams struct {
 
 func (q *Queries) GetCompanyByID(ctx context.Context, arg GetCompanyByIDParams) (Company, error) {
 	row := q.db.QueryRow(ctx, getCompanyByID, arg.ID, arg.UserID)
+	var i Company
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.ExternalEmployerHash,
+		&i.AtsName,
+		&i.CareersUrl,
+		&i.WebsiteUrl,
+		&i.Notes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getCompanyByNormalizedName = `-- name: GetCompanyByNormalizedName :one
+SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
+FROM companies
+WHERE user_id = $1 AND normalized_name = $2
+`
+
+type GetCompanyByNormalizedNameParams struct {
+	UserID         pgtype.UUID `json:"user_id"`
+	NormalizedName string      `json:"normalized_name"`
+}
+
+func (q *Queries) GetCompanyByNormalizedName(ctx context.Context, arg GetCompanyByNormalizedNameParams) (Company, error) {
+	row := q.db.QueryRow(ctx, getCompanyByNormalizedName, arg.UserID, arg.NormalizedName)
 	var i Company
 	err := row.Scan(
 		&i.ID,
@@ -198,6 +260,39 @@ func (q *Queries) SearchCompaniesByUser(ctx context.Context, arg SearchCompanies
 		return nil, err
 	}
 	return items, nil
+}
+
+const setCompanyExternalEmployerHash = `-- name: SetCompanyExternalEmployerHash :one
+UPDATE companies
+SET external_employer_hash = $3,
+    updated_at = NOW()
+WHERE id = $1 AND user_id = $2 AND external_employer_hash IS NULL
+RETURNING id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
+`
+
+type SetCompanyExternalEmployerHashParams struct {
+	ID                   pgtype.UUID `json:"id"`
+	UserID               pgtype.UUID `json:"user_id"`
+	ExternalEmployerHash pgtype.Text `json:"external_employer_hash"`
+}
+
+func (q *Queries) SetCompanyExternalEmployerHash(ctx context.Context, arg SetCompanyExternalEmployerHashParams) (Company, error) {
+	row := q.db.QueryRow(ctx, setCompanyExternalEmployerHash, arg.ID, arg.UserID, arg.ExternalEmployerHash)
+	var i Company
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.ExternalEmployerHash,
+		&i.AtsName,
+		&i.CareersUrl,
+		&i.WebsiteUrl,
+		&i.Notes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateCompany = `-- name: UpdateCompany :one

@@ -17,6 +17,25 @@ SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, car
 FROM companies
 WHERE id = $1 AND user_id = $2;
 
+-- name: GetCompanyByExternalEmployerHash :one
+SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
+FROM companies
+WHERE user_id = $1 AND external_employer_hash = $2
+ORDER BY created_at ASC, id ASC
+LIMIT 1;
+
+-- name: GetCompanyByNormalizedName :one
+SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
+FROM companies
+WHERE user_id = $1 AND normalized_name = $2;
+
+-- name: SetCompanyExternalEmployerHash :one
+UPDATE companies
+SET external_employer_hash = $3,
+    updated_at = NOW()
+WHERE id = $1 AND user_id = $2 AND external_employer_hash IS NULL
+RETURNING id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at;
+
 -- name: ListCompaniesByUser :many
 SELECT id, user_id, name, normalized_name, external_employer_hash, ats_name, careers_url, website_url, notes, created_at, updated_at
 FROM companies

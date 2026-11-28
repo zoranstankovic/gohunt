@@ -94,6 +94,9 @@ type UpdateRecord struct {
 type Store interface {
 	Create(ctx context.Context, userID string, params CreateRecord) (Company, error)
 	GetByID(ctx context.Context, userID, id string) (Company, error)
+	GetByExternalEmployerHash(ctx context.Context, userID, hash string) (Company, error)
+	GetByNormalizedName(ctx context.Context, userID, normalizedName string) (Company, error)
+	SetExternalEmployerHash(ctx context.Context, userID, id, hash string) (Company, error)
 	ListByUser(ctx context.Context, userID string) ([]Company, error)
 	SearchByUser(ctx context.Context, userID, query string) ([]Company, error)
 	Update(ctx context.Context, userID, id string, params UpdateRecord) (Company, error)
@@ -158,6 +161,55 @@ func (s *Service) Update(ctx context.Context, userID, id string, input Input) (C
 // Delete removes a Company owned by userID.
 func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	return s.store.Delete(ctx, userID, id)
+}
+
+// ResolveOrCreate matches an existing User-owned Company first by external_employer_hash,
+// then by normalized_name (backfilling external_employer_hash when empty), creating a new
+// Company only when neither matches.
+func (s *Service) ResolveOrCreate(ctx context.Context, userID, name, externalEmployerHash string) (Company, error) {
+	hash := strings.TrimSpace(externalEmployerHash)
+	if hash != "" {
+		existing, err := s.store.GetByExternalEmployerHash(ctx, userID, hash)
+		if err == nil {
+			return existing, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Company{}, err
+		}
+	}
+
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return Company{}, ErrInvalidName
+	}
+	normalized := NormalizeName(trimmedName)
+
+	existing, err := s.store.GetByNormalizedName(ctx, userID, normalized)
+	if err == nil {
+		if hash != "" && existing.ExternalEmployerHash == "" {
+			updated, err := s.store.SetExternalEmployerHash(ctx, userID, existing.ID, hash)
+			if err == nil {
+				return updated, nil
+			}
+			if !errors.Is(err, ErrNotFound) {
+				return Company{}, err
+			}
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Company{}, err
+	}
+
+	created, err := s.store.Create(ctx, userID, CreateRecord{
+		Name:                 trimmedName,
+		NormalizedName:       normalized,
+		ExternalEmployerHash: hash,
+	})
+	if errors.Is(err, ErrDuplicateName) {
+		return s.store.GetByNormalizedName(ctx, userID, normalized)
+	}
+	return created, err
 }
 
 func validateInput(input Input) (UpdateRecord, error) {

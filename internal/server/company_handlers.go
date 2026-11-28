@@ -9,11 +9,13 @@ import (
 
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/web/views"
 )
 
 type companyHandlers struct {
-	companies CompanyService
+	companies   CompanyService
+	jobPostings JobPostingService
 }
 
 func (h *companyHandlers) list(c *echo.Context) error {
@@ -73,7 +75,14 @@ func (h *companyHandlers) show(c *echo.Context) error {
 		}
 		return err
 	}
-	return render(c, http.StatusOK, views.CompanyDetailPage(user, co, csrfTokenFromContext(c)))
+	var postings []jobposting.JobPosting
+	if h.jobPostings != nil {
+		postings, err = h.jobPostings.ListByCompany(c.Request().Context(), user.ID, co.ID)
+		if err != nil {
+			return err
+		}
+	}
+	return render(c, http.StatusOK, views.CompanyDetailPage(user, co, postings, csrfTokenFromContext(c)))
 }
 
 func (h *companyHandlers) showEdit(c *echo.Context) error {

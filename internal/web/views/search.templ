@@ -1,0 +1,365 @@
+package views
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+
+	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
+)
+
+// SearchViewModel holds Live Search form state, query results, and error feedback.
+type SearchViewModel struct {
+	Query         string
+	Location      string
+	Radius        string
+	PublishedDays string
+	ExcludeTemp   bool
+	Submitted     bool
+	Page          int
+	Result        jobposting.ExternalSearchResult
+	Error         string
+	CSRFToken     string
+}
+
+func (vm SearchViewModel) hasNextPage() bool {
+	if vm.Result.PageSize <= 0 {
+		return false
+	}
+	return vm.Result.Page*vm.Result.PageSize < vm.Result.TotalCount
+}
+
+func (vm SearchViewModel) pageURL(page int) string {
+	q := url.Values{}
+	if vm.Query != "" {
+		q.Set("q", vm.Query)
+	}
+	if vm.Location != "" {
+		q.Set("location", vm.Location)
+	}
+	if vm.Radius != "" {
+		q.Set("radius", vm.Radius)
+	}
+	if vm.PublishedDays != "" {
+		q.Set("published_days", vm.PublishedDays)
+	}
+	if vm.ExcludeTemp {
+		q.Set("exclude_temp", "true")
+	}
+	q.Set("submitted", "1")
+	q.Set("page", strconv.Itoa(page))
+	return "/search?" + q.Encode()
+}
+
+templ SearchPage(user auth.User, vm SearchViewModel) {
+	@Layout("Live Search — GoHunt", &user, vm.CSRFToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div>
+					<h1 id="live-search-heading" class="text-2xl font-bold tracking-tight text-slate-900">
+						Live Search
+					</h1>
+					<p class="mt-1 text-sm text-slate-600">
+						Search live Job Postings on Agentur für Arbeit and import full description snapshots with one click.
+					</p>
+				</div>
+				<a
+					href="/postings/new"
+					class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Add Job Posting manually
+				</a>
+			</div>
+			<search class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+				<form
+					method="get"
+					action="/search"
+					aria-labelledby="live-search-heading"
+					hx-get="/search"
+					hx-target="#search-results"
+					hx-swap="outerHTML"
+					hx-push-url="true"
+					hx-indicator="#search-loading"
+					class="space-y-4"
+				>
+					<input type="hidden" name="submitted" value="1"/>
+					<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+						<div>
+							<label for="search-query" class="block text-sm font-medium text-slate-700">
+								Keywords / Role
+							</label>
+							<input
+								id="search-query"
+								name="q"
+								type="search"
+								value={ vm.Query }
+								placeholder="e.g. Go, Backend, Softwareentwickler"
+								autocorrect="off"
+								autocapitalize="none"
+								spellcheck="false"
+								enterkeyhint="search"
+								class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+							/>
+						</div>
+						<div>
+							<label for="search-location" class="block text-sm font-medium text-slate-700">
+								Location
+							</label>
+							<input
+								id="search-location"
+								name="location"
+								type="text"
+								value={ vm.Location }
+								placeholder="e.g. Berlin, München, 10115"
+								autocorrect="off"
+								autocapitalize="none"
+								spellcheck="false"
+								enterkeyhint="search"
+								class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+							/>
+						</div>
+					</div>
+					<fieldset class="border-t border-slate-100 pt-4">
+						<legend class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+							Search filters
+						</legend>
+						<div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-end">
+							<div>
+								<label for="search-radius" class="block text-sm font-medium text-slate-700">
+									Radius
+								</label>
+								<select
+									id="search-radius"
+									name="radius"
+									class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+								>
+									<option value="" selected?={ vm.Radius == "" }>Any distance</option>
+									<option value="10" selected?={ vm.Radius == "10" }>10 km</option>
+									<option value="25" selected?={ vm.Radius == "25" }>25 km</option>
+									<option value="50" selected?={ vm.Radius == "50" }>50 km</option>
+									<option value="100" selected?={ vm.Radius == "100" }>100 km</option>
+								</select>
+							</div>
+							<div>
+								<label for="search-published" class="block text-sm font-medium text-slate-700">
+									Published within
+								</label>
+								<select
+									id="search-published"
+									name="published_days"
+									class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+								>
+									<option value="" selected?={ vm.PublishedDays == "" }>Any time</option>
+									<option value="1" selected?={ vm.PublishedDays == "1" }>Last 24 hours</option>
+									<option value="7" selected?={ vm.PublishedDays == "7" }>Last 7 days</option>
+									<option value="14" selected?={ vm.PublishedDays == "14" }>Last 14 days</option>
+									<option value="30" selected?={ vm.PublishedDays == "30" }>Last 30 days</option>
+								</select>
+							</div>
+							<div class="flex items-center gap-2 pb-2">
+								<input
+									id="search-exclude-temp"
+									name="exclude_temp"
+									type="checkbox"
+									value="true"
+									checked?={ vm.ExcludeTemp }
+									class="h-4 w-4 rounded border-slate-300 accent-slate-900"
+								/>
+								<label for="search-exclude-temp" class="text-sm text-slate-700">
+									Exclude temp agencies (Zeitarbeit)
+								</label>
+							</div>
+						</div>
+					</fieldset>
+					<div class="flex flex-wrap items-center gap-4 pt-1">
+						<button
+							type="submit"
+							class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
+						>
+							Search Agentur für Arbeit
+						</button>
+						<div
+							id="search-loading"
+							role="status"
+							class="htmx-indicator items-center gap-2 text-sm text-slate-600"
+						>
+							<progress aria-label="Searching Job Postings" class="loading-spinner loading-spinner-sm"></progress>
+							<span>Searching Agentur für Arbeit…</span>
+						</div>
+					</div>
+				</form>
+			</search>
+			@SearchResults(vm)
+		</div>
+	}
+}
+
+templ SearchResults(vm SearchViewModel) {
+	<div id="search-results" aria-live="polite" class="space-y-4">
+		if vm.Error != "" {
+			<div role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+				{ vm.Error }
+			</div>
+		} else if !vm.Submitted {
+			<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+				<p class="text-sm font-medium text-slate-900">Ready to search Agentur für Arbeit</p>
+				<p class="mt-1 text-sm text-slate-600">
+					Enter keywords or a location above to discover live Job Postings and import them into your workspace.
+				</p>
+			</div>
+		} else if len(vm.Result.Items) == 0 {
+			<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+				<p class="text-sm font-medium text-slate-900">No Job Postings found</p>
+				<p class="mt-1 text-sm text-slate-600">
+					Try broadening your keywords, location, or filter criteria.
+				</p>
+			</div>
+		} else {
+			<div class="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+				<span>
+					Showing page { strconv.Itoa(vm.Result.Page) } ({ strconv.Itoa(len(vm.Result.Items)) } of { strconv.Itoa(vm.Result.TotalCount) } results)
+				</span>
+			</div>
+			<ul class="space-y-3">
+				for _, item := range vm.Result.Items {
+					<li class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+						<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+							<div class="min-w-0 flex-1 space-y-1">
+								<h2 class="text-base font-semibold text-slate-900">
+									{ item.Title }
+								</h2>
+								<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+									if item.CompanyName != "" {
+										<span class="font-medium text-slate-800">{ item.CompanyName }</span>
+									}
+									if item.Location != "" {
+										<span>{ item.Location }</span>
+									}
+									if item.PublishedAt != nil {
+										<span>Published { item.PublishedAt.Format("2006-01-02") }</span>
+									}
+								</div>
+								if item.ExternalURL != "" {
+									<div class="pt-1">
+										<a
+											href={ templ.SafeURL(item.ExternalURL) }
+											target="_blank"
+											rel="noopener noreferrer"
+											class="text-xs font-medium text-emerald-700 hover:underline"
+										>
+											View original listing ↗
+										</a>
+									</div>
+								}
+							</div>
+							<div class="shrink-0">
+								if item.AlreadyImported {
+									@ImportActionImported(item.ImportedPostingID)
+								} else {
+									@ImportActionButton(item.ExternalID, vm.CSRFToken, "")
+								}
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+			if vm.Result.Page > 1 || vm.hasNextPage() {
+				<nav aria-label="Search results pagination" class="flex items-center justify-between pt-2">
+					<div>
+						if vm.Result.Page > 1 {
+							<a
+								href={ templ.SafeURL(vm.pageURL(vm.Result.Page - 1)) }
+								hx-get={ vm.pageURL(vm.Result.Page - 1) }
+								hx-target="#search-results"
+								hx-swap="outerHTML"
+								hx-push-url="true"
+								hx-indicator="#search-loading"
+								class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+							>
+								← Previous
+							</a>
+						}
+					</div>
+					<div>
+						if vm.hasNextPage() {
+							<a
+								href={ templ.SafeURL(vm.pageURL(vm.Result.Page + 1)) }
+								hx-get={ vm.pageURL(vm.Result.Page + 1) }
+								hx-target="#search-results"
+								hx-swap="outerHTML"
+								hx-push-url="true"
+								hx-indicator="#search-loading"
+								class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+							>
+								Next →
+							</a>
+						}
+					</div>
+				</nav>
+			}
+		}
+	</div>
+}
+
+templ ImportActionButton(externalID string, csrfToken string, errMsg string) {
+	<form
+		method="post"
+		action="/search/import"
+		hx-post="/search/import"
+		hx-target="this"
+		hx-swap="outerHTML"
+		hx-disabled-elt="find button"
+		class="flex flex-col items-end gap-1.5"
+	>
+		<input type="hidden" name="_csrf" value={ csrfToken }/>
+		<input type="hidden" name="external_id" value={ externalID }/>
+		<button
+			type="submit"
+			class="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+		>
+			<span>Import</span>
+			<progress aria-label="Importing Job Posting" class="htmx-indicator loading-spinner loading-spinner-sm"></progress>
+		</button>
+		if errMsg != "" {
+			<p role="alert" class="text-xs text-red-700">{ errMsg }</p>
+		}
+	</form>
+}
+
+templ ImportActionImported(postingID string) {
+	<div role="status" class="inline-flex flex-wrap items-center gap-2">
+		<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200">
+			<span aria-hidden="true">✓</span>
+			<span>Imported</span>
+		</span>
+		<a
+			href={ templ.SafeURL("/postings/" + postingID) }
+			class="text-xs font-medium text-slate-700 underline hover:text-slate-900"
+		>
+			View posting
+		</a>
+	</div>
+}
+
+func formatSourceLabel(source string) string {
+	switch source {
+	case "arbeitsagentur":
+		return "Agentur für Arbeit"
+	case jobposting.SourceManual:
+		return "Manual"
+	default:
+		return fmt.Sprintf("%s", source)
+	}
+}
+
+func triageBadgeClass(status jobposting.TriageStatus) string {
+	switch status {
+	case jobposting.StatusSaved:
+		return "inline-flex shrink-0 items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
+	case jobposting.StatusDismissed:
+		return "inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500"
+	default:
+		return "inline-flex shrink-0 items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700"
+	}
+}
