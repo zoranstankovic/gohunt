@@ -1,6 +1,23 @@
 package views
 
-templ Layout(title string) {
+import (
+	"encoding/json"
+
+	"github.com/zoranstankovic/gohunt/internal/auth"
+)
+
+func csrfHeaderJSON(token string) string {
+	if token == "" {
+		return ""
+	}
+	b, err := json.Marshal(map[string]string{"X-CSRF-Token": token})
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+templ Layout(title string, user *auth.User, csrfToken string) {
 	<!DOCTYPE html>
 	<html lang="en" class="h-full bg-slate-50 text-slate-900 antialiased">
 		<head>
@@ -9,11 +26,35 @@ templ Layout(title string) {
 			<title>{ title }</title>
 			<link rel="stylesheet" href="/static/css/output.css"/>
 		</head>
-		<body class="min-h-full flex flex-col">
+		<body
+			class="min-h-full flex flex-col"
+			if csrfToken != "" {
+				hx-headers={ csrfHeaderJSON(csrfToken) }
+			}
+		>
 			<header class="border-b border-slate-200 bg-white">
 				<div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
-					<a href="/" class="text-lg font-semibold tracking-tight text-slate-900">GoHunt</a>
-					<span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">MVP</span>
+					<div class="flex items-center gap-3">
+						<a href="/" class="text-lg font-semibold tracking-tight text-slate-900">GoHunt</a>
+						<span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">MVP</span>
+					</div>
+					<nav class="flex items-center gap-4 text-sm">
+						if user != nil {
+							<span class="text-slate-600">{ user.Email }</span>
+							<form method="post" action="/logout">
+								<input type="hidden" name="_csrf" value={ csrfToken }/>
+								<button
+									type="submit"
+									class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+								>
+									Log out
+								</button>
+							</form>
+						} else {
+							<a href="/login" class="font-medium text-slate-700 hover:text-slate-900">Log in</a>
+							<a href="/register" class="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-800">Register</a>
+						}
+					</nav>
 				</div>
 			</header>
 			<main class="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
