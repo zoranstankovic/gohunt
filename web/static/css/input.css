@@ -82,6 +82,38 @@
   outline-offset: 2px;
 }
 
+/* Inbox Triage Status navigation tabs: single-row horizontal scroll + border-based active underline (Forced Colors Mode safe) */
+.inbox-tabs {
+  display: flex;
+  overflow-x: auto;
+  gap: 0.25rem;
+  border-bottom: 1px solid #e2e8f0;
+  scroll-snap-type: inline proximity;
+}
+
+.inbox-tab {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  min-block-size: 2.75rem;
+}
+
+.inbox-tab[aria-current="page"] {
+  color: #0f172a;
+}
+
+.inbox-tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid currentColor;
+}
+
+.inbox-tab:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: -2px;
+}
+
 /* HTMX loading indicator visibility */
 .htmx-indicator {
   display: none;

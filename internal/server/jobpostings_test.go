@@ -120,6 +120,69 @@ func (f *fakePostingStore) ListByCompany(_ context.Context, userID, companyID st
 	return out, nil
 }
 
+func matchesFakePostingFilter(p jobposting.JobPosting, userID, companyID, query string) bool {
+	if p.UserID != userID {
+		return false
+	}
+	if companyID != "" && p.CompanyID != companyID {
+		return false
+	}
+	if query != "" {
+		q := strings.ToLower(query)
+		if !strings.Contains(strings.ToLower(p.Title), q) &&
+			!strings.Contains(strings.ToLower(p.CompanyName), q) &&
+			!strings.Contains(strings.ToLower(p.Location), q) &&
+			!strings.Contains(strings.ToLower(p.Description), q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *fakePostingStore) ListFiltered(_ context.Context, userID string, filter jobposting.ListFilter) ([]jobposting.JobPosting, error) {
+	var matched []jobposting.JobPosting
+	for _, id := range f.order {
+		p := f.postings[id]
+		if p.TriageStatus != filter.Status {
+			continue
+		}
+		if matchesFakePostingFilter(p, userID, filter.CompanyID, filter.Query) {
+			matched = append(matched, p)
+		}
+	}
+	start := (filter.Page - 1) * filter.PageSize
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(matched) {
+		return []jobposting.JobPosting{}, nil
+	}
+	end := start + filter.PageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[start:end], nil
+}
+
+func (f *fakePostingStore) CountByTriageStatus(_ context.Context, userID, companyID, query string) (jobposting.TriageCounts, error) {
+	var counts jobposting.TriageCounts
+	for _, id := range f.order {
+		p := f.postings[id]
+		if !matchesFakePostingFilter(p, userID, companyID, query) {
+			continue
+		}
+		switch p.TriageStatus {
+		case jobposting.StatusSaved:
+			counts.Saved++
+		case jobposting.StatusDismissed:
+			counts.Dismissed++
+		default:
+			counts.New++
+		}
+	}
+	return counts, nil
+}
+
 func (f *fakePostingStore) ListImportedExternalIDs(_ context.Context, userID, source string, externalIDs []string) (map[string]string, error) {
 	want := make(map[string]struct{}, len(externalIDs))
 	for _, id := range externalIDs {
@@ -134,6 +197,17 @@ func (f *fakePostingStore) ListImportedExternalIDs(_ context.Context, userID, so
 		}
 	}
 	return out, nil
+}
+
+func (f *fakePostingStore) UpdateTriageStatus(_ context.Context, userID, id string, status jobposting.TriageStatus) (jobposting.JobPosting, error) {
+	p, ok := f.postings[id]
+	if !ok || p.UserID != userID {
+		return jobposting.JobPosting{}, jobposting.ErrNotFound
+	}
+	p.TriageStatus = status
+	p.UpdatedAt = time.Now().UTC()
+	f.postings[id] = p
+	return p, nil
 }
 
 type stubLiveJobSource struct {
@@ -437,5 +511,386 @@ func TestJobPostings_ManualEntryDetailCompanyListingAndIsolation(t *testing.T) {
 	e.ServeHTTP(bobDetailRec, bobDetailReq)
 	if bobDetailRec.Code != http.StatusNotFound {
 		t.Errorf("expected 404 when Bob views Alice's Job Posting, got %d", bobDetailRec.Code)
+	}
+}
+
+func TestJobPostings_InboxTriageHTMXPreviewFiltersAndIsolation(t *testing.T) {
+	authSvc := newFakeAuthService()
+	companySvc := newFakeCompanyService()
+	postingSvc := jobposting.NewService(newFakePostingStore(), companySvc, nil)
+
+	e := server.New(server.Dependencies{
+		Pinger:      stubPinger{},
+		Auth:        authSvc,
+		Companies:   companySvc,
+		JobPostings: postingSvc,
+		StaticFS:    fstest.MapFS{},
+	})
+
+	alice, aliceCookie := registerUserAndCookie(t, authSvc, "alice@example.com")
+	_, bobCookie := registerUserAndCookie(t, authSvc, "bob@example.com")
+
+	acme, err := companySvc.Create(context.Background(), alice.ID, company.Input{Name: "Acme GmbH"})
+	if err != nil {
+		t.Fatalf("seed acme: %v", err)
+	}
+	beta, err := companySvc.Create(context.Background(), alice.ID, company.Input{Name: "Beta Cloud AG"})
+	if err != nil {
+		t.Fatalf("seed beta: %v", err)
+	}
+
+	p1, err := postingSvc.CreateManual(context.Background(), alice.ID, jobposting.ManualInput{
+		CompanyID:   acme.ID,
+		Title:       "Go Backend Engineer",
+		Location:    "Berlin",
+		Description: "Full preserved description for Go Backend Engineer at Acme.",
+	})
+	if err != nil {
+		t.Fatalf("seed p1: %v", err)
+	}
+	p2, err := postingSvc.CreateManual(context.Background(), alice.ID, jobposting.ManualInput{
+		CompanyID:   beta.ID,
+		Title:       "Platform Engineer",
+		Location:    "Munich",
+		Description: "Full preserved description for Platform Engineer at Beta.",
+	})
+	if err != nil {
+		t.Fatalf("seed p2: %v", err)
+	}
+
+	// 1. GET /postings defaults to New tab, shows live counts (New=2, Saved=0, Dismissed=0),
+	// Company filter options, Start Application links, and side panel preview.
+	inboxReq := httptest.NewRequest(http.MethodGet, "/postings", nil)
+	inboxReq.AddCookie(aliceCookie)
+	inboxRec := httptest.NewRecorder()
+	e.ServeHTTP(inboxRec, inboxReq)
+	if inboxRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /postings, got %d", inboxRec.Code)
+	}
+	inboxBody := inboxRec.Body.String()
+	for _, want := range []string{
+		`aria-current="page"`,
+		`id="triage-count-new"`,
+		`id="triage-count-saved"`,
+		`id="triage-count-dismissed"`,
+		"Go Backend Engineer",
+		"Platform Engineer",
+		"/applications/new?job_posting_id=" + p1.ID,
+		"Full preserved description for Platform Engineer at Beta.",
+	} {
+		if !strings.Contains(inboxBody, want) {
+			t.Errorf("expected %q in Inbox page", want)
+		}
+	}
+	csrfToken, csrfCookie := extractCSRF(t, inboxRec)
+
+	// 2. GET /postings/:id/preview via HTMX returns side panel with preserved full description
+	prevReq := httptest.NewRequest(http.MethodGet, "/postings/"+p1.ID+"/preview?status=new", nil)
+	prevReq.Header.Set("HX-Request", "true")
+	prevReq.AddCookie(aliceCookie)
+	prevRec := httptest.NewRecorder()
+	e.ServeHTTP(prevRec, prevReq)
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /postings/%s/preview, got %d", p1.ID, prevRec.Code)
+	}
+	prevBody := prevRec.Body.String()
+	if strings.Contains(prevBody, "<!DOCTYPE html>") {
+		t.Errorf("expected partial HTML for preview side panel")
+	}
+	if !strings.Contains(prevBody, "Full preserved description for Go Backend Engineer at Acme.") ||
+		!strings.Contains(prevBody, "/applications/new?job_posting_id="+p1.ID) {
+		t.Errorf("expected preserved full description and Start Application link in preview panel, got:\n%s", prevBody)
+	}
+
+	// 3. POST /postings/:id/triage without CSRF is rejected
+	noCSRFReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{"status": {"saved"}}.Encode()))
+	noCSRFReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	noCSRFReq.AddCookie(aliceCookie)
+	noCSRFRec := httptest.NewRecorder()
+	e.ServeHTTP(noCSRFRec, noCSRFReq)
+	if noCSRFRec.Code != http.StatusBadRequest && noCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 400/403 without CSRF on POST /postings/:id/triage, got %d", noCSRFRec.Code)
+	}
+
+	// 4. POST /postings/:id/triage with invalid status returns 422
+	badStatusReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status": {"archived"},
+		"_csrf":  {csrfToken},
+	}.Encode()))
+	badStatusReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badStatusReq.Header.Set("HX-Request", "true")
+	badStatusReq.AddCookie(csrfCookie)
+	badStatusReq.AddCookie(aliceCookie)
+	badStatusRec := httptest.NewRecorder()
+	e.ServeHTTP(badStatusRec, badStatusReq)
+	if badStatusRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid triage status, got %d", badStatusRec.Code)
+	}
+
+	// 5. HTMX Save on p1 returns out-of-band counter updates (New=1, Saved=1, Dismissed=0)
+	saveReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"saved"},
+		"current_status": {"new"},
+		"source":         {"card"},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	saveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	saveReq.Header.Set("HX-Request", "true")
+	saveReq.Header.Set("HX-Target", "posting-card-"+p1.ID)
+	saveReq.AddCookie(csrfCookie)
+	saveReq.AddCookie(aliceCookie)
+	saveRec := httptest.NewRecorder()
+	e.ServeHTTP(saveRec, saveReq)
+	if saveRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on HTMX Save triage, got %d (body: %s)", saveRec.Code, saveRec.Body.String())
+	}
+	saveBody := saveRec.Body.String()
+	for _, want := range []string{
+		`id="triage-count-new"`,
+		`hx-swap-oob="true"`,
+		`id="triage-count-saved"`,
+		`id="triage-count-dismissed"`,
+	} {
+		if !strings.Contains(saveBody, want) {
+			t.Errorf("expected %q in HTMX triage response, got:\n%s", want, saveBody)
+		}
+	}
+
+	// Verify p1 now appears under Saved tab and no longer under New tab
+	savedTabReq := httptest.NewRequest(http.MethodGet, "/postings?status=saved", nil)
+	savedTabReq.AddCookie(aliceCookie)
+	savedTabRec := httptest.NewRecorder()
+	e.ServeHTTP(savedTabRec, savedTabReq)
+	if savedTabRec.Code != http.StatusOK || !strings.Contains(savedTabRec.Body.String(), "Go Backend Engineer") || strings.Contains(savedTabRec.Body.String(), "Platform Engineer") {
+		t.Errorf("expected only Go Backend Engineer under Saved tab")
+	}
+
+	// 6. HTMX Dismiss on p2 moves it to Dismissed tab, and it can be Restored to Inbox (New)
+	dismissReq := httptest.NewRequest(http.MethodPost, "/postings/"+p2.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"dismissed"},
+		"current_status": {"new"},
+		"source":         {"card"},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	dismissReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	dismissReq.Header.Set("HX-Request", "true")
+	dismissReq.Header.Set("HX-Target", "posting-card-"+p2.ID)
+	dismissReq.AddCookie(csrfCookie)
+	dismissReq.AddCookie(aliceCookie)
+	dismissRec := httptest.NewRecorder()
+	e.ServeHTTP(dismissRec, dismissReq)
+	if dismissRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on HTMX Dismiss triage, got %d", dismissRec.Code)
+	}
+
+	dismissedTabReq := httptest.NewRequest(http.MethodGet, "/postings?status=dismissed", nil)
+	dismissedTabReq.AddCookie(aliceCookie)
+	dismissedTabRec := httptest.NewRecorder()
+	e.ServeHTTP(dismissedTabRec, dismissedTabReq)
+	if dismissedTabRec.Code != http.StatusOK || !strings.Contains(dismissedTabRec.Body.String(), "Platform Engineer") || !strings.Contains(dismissedTabRec.Body.String(), "Restore to Inbox") {
+		t.Errorf("expected Platform Engineer with Restore to Inbox action under Dismissed tab")
+	}
+
+	// Non-HTMX Restore to Inbox redirects back cleanly and restores p2 to New
+	restoreReq := httptest.NewRequest(http.MethodPost, "/postings/"+p2.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"new"},
+		"current_status": {"dismissed"},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	restoreReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	restoreReq.AddCookie(csrfCookie)
+	restoreReq.AddCookie(aliceCookie)
+	restoreRec := httptest.NewRecorder()
+	e.ServeHTTP(restoreRec, restoreReq)
+	if restoreRec.Code != http.StatusSeeOther || !strings.HasPrefix(restoreRec.Header().Get("Location"), "/postings") {
+		t.Fatalf("expected 303 redirect on non-HTMX Restore to Inbox, got %d -> %q", restoreRec.Code, restoreRec.Header().Get("Location"))
+	}
+
+	gotP2, err := postingSvc.Get(context.Background(), alice.ID, p2.ID)
+	if err != nil || gotP2.TriageStatus != jobposting.StatusNew {
+		t.Fatalf("expected p2 restored to New, got status=%q err=%v", gotP2.TriageStatus, err)
+	}
+
+	// 7. Filtering by Company + keyword via HTMX returns partial without full HTML layout
+	filterReq := httptest.NewRequest(http.MethodGet, "/postings?status=new&company_id="+beta.ID+"&q=Platform", nil)
+	filterReq.Header.Set("HX-Request", "true")
+	filterReq.Header.Set("HX-Target", "inbox-workspace")
+	filterReq.AddCookie(aliceCookie)
+	filterRec := httptest.NewRecorder()
+	e.ServeHTTP(filterRec, filterReq)
+	if filterRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on HTMX filtered inbox, got %d", filterRec.Code)
+	}
+	filterBody := filterRec.Body.String()
+	if strings.Contains(filterBody, "<!DOCTYPE html>") {
+		t.Errorf("expected partial HTML for HTMX inbox-workspace swap")
+	}
+	if !strings.Contains(filterBody, "Platform Engineer") {
+		t.Errorf("expected Platform Engineer in filtered inbox")
+	}
+	if !strings.Contains(filterBody, `id="inbox-filter-clear" hx-swap-oob="outerHTML"`) || !strings.Contains(filterBody, ">Clear<") {
+		t.Errorf("expected OOB Clear filter link when filtering via HTMX, got:\n%s", filterBody)
+	}
+
+	// 8. Cross-User isolation: Bob gets 404 on Alice's preview and triage endpoints
+	bobPrevReq := httptest.NewRequest(http.MethodGet, "/postings/"+p1.ID+"/preview", nil)
+	bobPrevReq.Header.Set("HX-Request", "true")
+	bobPrevReq.AddCookie(bobCookie)
+	bobPrevRec := httptest.NewRecorder()
+	e.ServeHTTP(bobPrevRec, bobPrevReq)
+	if bobPrevRec.Code != http.StatusNotFound {
+		t.Errorf("expected 404 when Bob previews Alice's posting, got %d", bobPrevRec.Code)
+	}
+
+	bobInboxReq := httptest.NewRequest(http.MethodGet, "/postings", nil)
+	bobInboxReq.AddCookie(bobCookie)
+	bobInboxRec := httptest.NewRecorder()
+	e.ServeHTTP(bobInboxRec, bobInboxReq)
+	bobCSRFToken, bobCSRFCookie := extractCSRF(t, bobInboxRec)
+
+	bobTriageReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status": {"dismissed"},
+		"_csrf":  {bobCSRFToken},
+	}.Encode()))
+	bobTriageReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	bobTriageReq.Header.Set("HX-Request", "true")
+	bobTriageReq.AddCookie(bobCSRFCookie)
+	bobTriageReq.AddCookie(bobCookie)
+	bobTriageRec := httptest.NewRecorder()
+	e.ServeHTTP(bobTriageRec, bobTriageReq)
+	if bobTriageRec.Code != http.StatusNotFound {
+		t.Errorf("expected 404 when Bob triages Alice's posting, got %d", bobTriageRec.Code)
+	}
+}
+
+func TestJobPostings_TriageFromPreviewAndDetailSyncsDOMAndEmptyState(t *testing.T) {
+	authSvc := newFakeAuthService()
+	companySvc := newFakeCompanyService()
+	postingSvc := jobposting.NewService(newFakePostingStore(), companySvc, nil)
+
+	e := server.New(server.Dependencies{
+		Pinger:      stubPinger{},
+		Auth:        authSvc,
+		Companies:   companySvc,
+		JobPostings: postingSvc,
+		StaticFS:    fstest.MapFS{},
+	})
+
+	alice, aliceCookie := registerUserAndCookie(t, authSvc, "alice@example.com")
+
+	p1, err := postingSvc.CreateManual(context.Background(), alice.ID, jobposting.ManualInput{
+		NewCompanyName: "Acme GmbH",
+		Title:          "Staff Go Engineer",
+		Description:    "Build reliable distributed systems.",
+	})
+	if err != nil {
+		t.Fatalf("seed p1: %v", err)
+	}
+
+	inboxReq := httptest.NewRequest(http.MethodGet, "/postings", nil)
+	inboxReq.AddCookie(aliceCookie)
+	inboxRec := httptest.NewRecorder()
+	e.ServeHTTP(inboxRec, inboxReq)
+	csrfToken, csrfCookie := extractCSRF(t, inboxRec)
+
+	// 1. Triaging from the preview side panel when last item replaces #inbox-list-column OOB with empty state
+	previewSaveReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"saved"},
+		"current_status": {"new"},
+		"source":         {"preview"},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	previewSaveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	previewSaveReq.Header.Set("HX-Request", "true")
+	previewSaveReq.Header.Set("HX-Target", "posting-preview")
+	previewSaveReq.AddCookie(csrfCookie)
+	previewSaveReq.AddCookie(aliceCookie)
+	previewSaveRec := httptest.NewRecorder()
+	e.ServeHTTP(previewSaveRec, previewSaveReq)
+	if previewSaveRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on preview triage, got %d", previewSaveRec.Code)
+	}
+	previewSaveBody := previewSaveRec.Body.String()
+	for _, want := range []string{
+		`id="posting-preview"`,
+		`id="inbox-list-column" hx-swap-oob="outerHTML"`,
+		"Your Inbox is clear",
+		"Restore to Inbox",
+	} {
+		if !strings.Contains(previewSaveBody, want) {
+			t.Errorf("expected %q in preview triage response, got:\n%s", want, previewSaveBody)
+		}
+	}
+
+	// 1b. Clicking Restore to Inbox inside the open preview panel re-inserts the card OOB into #inbox-list-column
+	previewUndoReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"new"},
+		"current_status": {"new"},
+		"source":         {"preview"},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	previewUndoReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	previewUndoReq.Header.Set("HX-Request", "true")
+	previewUndoReq.Header.Set("HX-Target", "posting-preview")
+	previewUndoReq.AddCookie(csrfCookie)
+	previewUndoReq.AddCookie(aliceCookie)
+	previewUndoRec := httptest.NewRecorder()
+	e.ServeHTTP(previewUndoRec, previewUndoReq)
+	if previewUndoRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on preview restore, got %d", previewUndoRec.Code)
+	}
+	previewUndoBody := previewUndoRec.Body.String()
+	if !strings.Contains(previewUndoBody, `id="inbox-list-column" hx-swap-oob="outerHTML"`) ||
+		!strings.Contains(previewUndoBody, `id="posting-card-`+p1.ID+`"`) {
+		t.Errorf("expected OOB list column refresh restoring card on preview undo, got:\n%s", previewUndoBody)
+	}
+
+	// Re-save p1 so it is Saved for step 2
+	if _, err := postingSvc.UpdateTriageStatus(context.Background(), alice.ID, p1.ID, jobposting.StatusSaved); err != nil {
+		t.Fatalf("re-save p1: %v", err)
+	}
+
+	// 2. Triaging from the card while previewing the same posting syncs #posting-preview OOB
+	cardDismissReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status":         {"dismissed"},
+		"current_status": {"saved"},
+		"source":         {"card"},
+		"preview_id":     {p1.ID},
+		"_csrf":          {csrfToken},
+	}.Encode()))
+	cardDismissReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	cardDismissReq.Header.Set("HX-Request", "true")
+	cardDismissReq.Header.Set("HX-Target", "posting-card-"+p1.ID)
+	cardDismissReq.AddCookie(csrfCookie)
+	cardDismissReq.AddCookie(aliceCookie)
+	cardDismissRec := httptest.NewRecorder()
+	e.ServeHTTP(cardDismissRec, cardDismissReq)
+	if cardDismissRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on card dismiss triage, got %d", cardDismissRec.Code)
+	}
+	cardDismissBody := cardDismissRec.Body.String()
+	if !strings.Contains(cardDismissBody, `id="posting-preview" hx-swap-oob="outerHTML"`) || !strings.Contains(cardDismissBody, "Dismissed") {
+		t.Errorf("expected OOB preview sync on card triage, got:\n%s", cardDismissBody)
+	}
+
+	// 3. Triaging from /postings/:id detail page swaps #posting-detail-triage in place
+	detailRestoreReq := httptest.NewRequest(http.MethodPost, "/postings/"+p1.ID+"/triage", strings.NewReader(url.Values{
+		"status": {"new"},
+		"source": {"detail"},
+		"_csrf":  {csrfToken},
+	}.Encode()))
+	detailRestoreReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	detailRestoreReq.Header.Set("HX-Request", "true")
+	detailRestoreReq.Header.Set("HX-Target", "posting-detail-triage")
+	detailRestoreReq.AddCookie(csrfCookie)
+	detailRestoreReq.AddCookie(aliceCookie)
+	detailRestoreRec := httptest.NewRecorder()
+	e.ServeHTTP(detailRestoreRec, detailRestoreReq)
+	if detailRestoreRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on detail triage, got %d", detailRestoreRec.Code)
+	}
+	detailRestoreBody := detailRestoreRec.Body.String()
+	if !strings.Contains(detailRestoreBody, `id="posting-detail-triage"`) || !strings.Contains(detailRestoreBody, "Restored") {
+		t.Errorf("expected updated detail triage bar, got:\n%s", detailRestoreBody)
 	}
 }

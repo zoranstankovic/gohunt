@@ -15,6 +15,11 @@ const (
 	// SourceManual identifies a Job Posting manually entered by a User.
 	SourceManual = "manual"
 
+	// DefaultInboxPageSize is the default number of Job Postings displayed per Inbox page.
+	DefaultInboxPageSize = 20
+	// MaxInboxPageSize caps the maximum number of Job Postings returned per Inbox page.
+	MaxInboxPageSize = 100
+
 	unknownCompanyName = "Unknown Company"
 )
 
@@ -39,13 +44,33 @@ func (s TriageStatus) Label() string {
 	}
 }
 
+// Valid reports whether s is one of the canonical Triage Status values.
+func (s TriageStatus) Valid() bool {
+	switch s {
+	case StatusNew, StatusSaved, StatusDismissed:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseTriageStatus normalizes and validates a raw Triage Status string.
+func ParseTriageStatus(raw string) (TriageStatus, error) {
+	status := TriageStatus(strings.ToLower(strings.TrimSpace(raw)))
+	if !status.Valid() {
+		return "", ErrInvalidTriageStatus
+	}
+	return status, nil
+}
+
 var (
-	ErrNotFound          = errors.New("job posting not found")
-	ErrInvalidTitle      = errors.New("job posting title is required")
-	ErrInvalidCompany    = errors.New("company is required")
-	ErrInvalidURL        = errors.New("invalid external url")
-	ErrInvalidExternalID = errors.New("external job posting id is required")
-	ErrSourceUnavailable = errors.New("job source is not configured")
+	ErrNotFound            = errors.New("job posting not found")
+	ErrInvalidTitle        = errors.New("job posting title is required")
+	ErrInvalidCompany      = errors.New("company is required")
+	ErrInvalidURL          = errors.New("invalid external url")
+	ErrInvalidExternalID   = errors.New("external job posting id is required")
+	ErrInvalidTriageStatus = errors.New("invalid triage status")
+	ErrSourceUnavailable   = errors.New("job source is not configured")
 )
 
 // JobPosting represents a User-owned Job Posting linked to a Company with a preserved description snapshot.
@@ -123,6 +148,45 @@ type ManualInput struct {
 	PublishedAt    *time.Time
 }
 
+// ListFilter specifies filtering and pagination parameters for the Job Posting Inbox.
+type ListFilter struct {
+	Status    TriageStatus
+	CompanyID string
+	Query     string
+	Page      int
+	PageSize  int
+}
+
+// TriageCounts holds per-Triage Status counts for a User's Inbox.
+type TriageCounts struct {
+	New       int
+	Saved     int
+	Dismissed int
+}
+
+// For returns the count corresponding to status.
+func (c TriageCounts) For(status TriageStatus) int {
+	switch status {
+	case StatusSaved:
+		return c.Saved
+	case StatusDismissed:
+		return c.Dismissed
+	default:
+		return c.New
+	}
+}
+
+// InboxPage holds a filtered page of Job Postings along with live Triage Status counts.
+type InboxPage struct {
+	Status     TriageStatus
+	Postings   []JobPosting
+	Counts     TriageCounts
+	TotalCount int
+	Page       int
+	PageSize   int
+	TotalPages int
+}
+
 // Store defines per-User persistence operations for Job Postings.
 type Store interface {
 	Import(ctx context.Context, userID string, rec ImportRecord) (JobPosting, bool, error)
@@ -131,7 +195,10 @@ type Store interface {
 	GetByExternalID(ctx context.Context, userID, source, externalID string) (JobPosting, error)
 	ListByUser(ctx context.Context, userID string) ([]JobPosting, error)
 	ListByCompany(ctx context.Context, userID, companyID string) ([]JobPosting, error)
+	ListFiltered(ctx context.Context, userID string, filter ListFilter) ([]JobPosting, error)
+	CountByTriageStatus(ctx context.Context, userID, companyID, query string) (TriageCounts, error)
 	ListImportedExternalIDs(ctx context.Context, userID, source string, externalIDs []string) (map[string]string, error)
+	UpdateTriageStatus(ctx context.Context, userID, id string, status TriageStatus) (JobPosting, error)
 }
 
 // CompanyResolver resolves or creates User-owned Companies when linking Job Postings.
@@ -322,6 +389,90 @@ func (s *Service) ListByUser(ctx context.Context, userID string) ([]JobPosting, 
 // ListByCompany returns all Job Postings owned by userID linked to companyID.
 func (s *Service) ListByCompany(ctx context.Context, userID, companyID string) ([]JobPosting, error) {
 	return s.store.ListByCompany(ctx, userID, companyID)
+}
+
+// UpdateTriageStatus transitions a User-owned Job Posting to a valid Triage Status.
+func (s *Service) UpdateTriageStatus(ctx context.Context, userID, id string, status TriageStatus) (JobPosting, error) {
+	normalized, err := ParseTriageStatus(string(status))
+	if err != nil {
+		return JobPosting{}, err
+	}
+	return s.store.UpdateTriageStatus(ctx, userID, id, normalized)
+}
+
+// ListInbox returns a paginated, filtered page of Job Postings for userID along with live counts per Triage Status.
+// An empty filter.Status defaults to StatusNew.
+func (s *Service) ListInbox(ctx context.Context, userID string, filter ListFilter) (InboxPage, error) {
+	status := StatusNew
+	if strings.TrimSpace(string(filter.Status)) != "" {
+		parsed, err := ParseTriageStatus(string(filter.Status))
+		if err != nil {
+			return InboxPage{}, err
+		}
+		status = parsed
+	}
+
+	pageSize := filter.PageSize
+	if pageSize <= 0 {
+		pageSize = DefaultInboxPageSize
+	} else if pageSize > MaxInboxPageSize {
+		pageSize = MaxInboxPageSize
+	}
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+
+	companyID := strings.TrimSpace(filter.CompanyID)
+	query := strings.TrimSpace(filter.Query)
+
+	counts, err := s.store.CountByTriageStatus(ctx, userID, companyID, query)
+	if err != nil {
+		return InboxPage{}, err
+	}
+
+	totalCount := counts.For(status)
+	totalPages := 0
+	if totalCount > 0 {
+		totalPages = (totalCount + pageSize - 1) / pageSize
+		if page > totalPages {
+			page = totalPages
+		}
+	}
+
+	normalizedFilter := ListFilter{
+		Status:    status,
+		CompanyID: companyID,
+		Query:     query,
+		Page:      page,
+		PageSize:  pageSize,
+	}
+
+	var postings []JobPosting
+	if totalCount > 0 {
+		postings, err = s.store.ListFiltered(ctx, userID, normalizedFilter)
+		if err != nil {
+			return InboxPage{}, err
+		}
+	} else {
+		postings = []JobPosting{}
+	}
+
+	return InboxPage{
+		Status:     status,
+		Postings:   postings,
+		Counts:     counts,
+		TotalCount: totalCount,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+	}, nil
+}
+
+// CountByTriageStatus returns live counts across New, Saved, and Dismissed for userID under optional filters.
+func (s *Service) CountByTriageStatus(ctx context.Context, userID, companyID, query string) (TriageCounts, error) {
+	return s.store.CountByTriageStatus(ctx, userID, strings.TrimSpace(companyID), strings.TrimSpace(query))
 }
 
 func validateOptionalURL(raw string) (string, error) {

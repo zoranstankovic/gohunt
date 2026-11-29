@@ -1,11 +1,101 @@
 package views
 
 import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/jobsource/arbeitsagentur"
 )
+
+// TriageSource identifies the UI surface initiating a Job Posting triage action.
+type TriageSource string
+
+const (
+	TriageSourceCard    TriageSource = "card"
+	TriageSourcePreview TriageSource = "preview"
+	TriageSourceDetail  TriageSource = "detail"
+)
+
+// ParseTriageSource normalizes a form source value to a known TriageSource, defaulting to TriageSourceCard.
+func ParseTriageSource(raw string) TriageSource {
+	switch TriageSource(strings.ToLower(strings.TrimSpace(raw))) {
+	case TriageSourcePreview:
+		return TriageSourcePreview
+	case TriageSourceDetail:
+		return TriageSourceDetail
+	default:
+		return TriageSourceCard
+	}
+}
+
+// InboxFilter bundles the active Inbox query parameters shared across tabs, cards, pagination, and preview.
+type InboxFilter struct {
+	Status    jobposting.TriageStatus
+	CompanyID string
+	Query     string
+	Page      int
+}
+
+// HasSearchFilters reports whether a Company or keyword search filter is active.
+func (f InboxFilter) HasSearchFilters() bool {
+	return f.CompanyID != "" || f.Query != ""
+}
+
+// URL builds the canonical /postings URL for this filter state.
+func (f InboxFilter) URL() string {
+	return f.buildURL("/postings", true)
+}
+
+// TabURL builds the /postings URL for switching to status on page 1 while preserving search filters.
+func (f InboxFilter) TabURL(status jobposting.TriageStatus) string {
+	next := f
+	next.Status = status
+	next.Page = 1
+	return next.URL()
+}
+
+// PageURL builds the /postings URL for a specific page while preserving status and search filters.
+func (f InboxFilter) PageURL(page int) string {
+	next := f
+	next.Page = page
+	return next.URL()
+}
+
+// ClearURL builds the /postings URL clearing Company and keyword filters while staying on the active tab.
+func (f InboxFilter) ClearURL() string {
+	return InboxFilter{Status: f.Status, Page: 1}.URL()
+}
+
+// PreviewURL builds the /postings/:id/preview URL carrying the current Inbox filter context.
+func (f InboxFilter) PreviewURL(postingID string) string {
+	return f.buildURL("/postings/"+postingID+"/preview", false)
+}
+
+func (f InboxFilter) buildURL(basePath string, omitDefaultStatus bool) string {
+	vals := url.Values{}
+	if f.Status != "" && (!omitDefaultStatus || f.Status != jobposting.StatusNew) {
+		vals.Set("status", string(f.Status))
+	}
+	if f.CompanyID != "" {
+		vals.Set("company_id", f.CompanyID)
+	}
+	if f.Query != "" {
+		vals.Set("q", f.Query)
+	}
+	if f.Page > 1 {
+		vals.Set("page", strconv.Itoa(f.Page))
+	}
+	encoded := vals.Encode()
+	if encoded == "" {
+		return basePath
+	}
+	return basePath + "?" + encoded
+}
 
 // JobPostingFormData holds form state for manually creating a Job Posting.
 type JobPostingFormData struct {
@@ -23,91 +113,608 @@ type JobPostingFormData struct {
 	CSRFToken      string
 }
 
-templ JobPostingsPage(user auth.User, postings []jobposting.JobPosting, csrfToken string) {
-	@Layout("Job Postings — GoHunt", &user, csrfToken) {
+// JobPostingsInboxViewModel holds full display state for the Job Posting Inbox & Triage workflow.
+type JobPostingsInboxViewModel struct {
+	Inbox           jobposting.InboxPage
+	Companies       []company.Company
+	Filter          InboxFilter
+	SelectedPosting *jobposting.JobPosting
+	CSRFToken       string
+	SyncFilterForm  bool
+}
+
+// JobPostingPreviewData holds state for the Inbox side panel preview of a Job Posting.
+type JobPostingPreviewData struct {
+	Posting       *jobposting.JobPosting
+	Filter        InboxFilter
+	CSRFToken     string
+	StatusMessage string
+	OutOfBand     bool
+}
+
+// JobPostingTriageResponseData holds state for HTMX triage mutation responses with OOB updates.
+type JobPostingTriageResponseData struct {
+	Posting       jobposting.JobPosting
+	Filter        InboxFilter
+	Counts        jobposting.TriageCounts
+	RefreshedPage *jobposting.InboxPage
+	Source        TriageSource
+	SyncPreview   bool
+	StatusMessage string
+	CSRFToken     string
+}
+
+type triageActionContext struct {
+	Filter    InboxFilter
+	Source    TriageSource
+	Target    string
+	CSRFToken string
+}
+
+func startApplicationURL(postingID string) string {
+	return "/applications/new?job_posting_id=" + url.QueryEscape(postingID)
+}
+
+func inboxEmptyHeading(status jobposting.TriageStatus, hasFilters bool) string {
+	if hasFilters {
+		return fmt.Sprintf("No %s Job Postings match your filters", status.Label())
+	}
+	switch status {
+	case jobposting.StatusSaved:
+		return "No Saved Job Postings yet"
+	case jobposting.StatusDismissed:
+		return "No Dismissed Job Postings"
+	default:
+		return "Your Inbox is clear"
+	}
+}
+
+func inboxEmptyDescription(status jobposting.TriageStatus, hasFilters bool) string {
+	if hasFilters {
+		return "Try clearing the Company or keyword filter, or switch to another Triage Status tab."
+	}
+	switch status {
+	case jobposting.StatusSaved:
+		return "Click Save on Job Postings in your Inbox to build your shortlist."
+	case jobposting.StatusDismissed:
+		return "Dismissed Job Postings stay here to prevent duplicate imports and can be restored anytime."
+	default:
+		return "Import Job Postings via Live Search, wait for a Saved Search sync, or add a Job Posting manually."
+	}
+}
+
+templ JobPostingsPage(user auth.User, vm JobPostingsInboxViewModel) {
+	@Layout("Job Postings Inbox — GoHunt", &user, vm.CSRFToken) {
 		<div class="space-y-6">
 			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div>
-					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Job Postings</h1>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Job Postings Inbox</h1>
 					<p class="mt-1 text-sm text-slate-600">
-						Imported and manually entered Job Postings with preserved full description snapshots.
+						Triage incoming Job Postings into Saved or Dismissed while inspecting preserved full descriptions.
 					</p>
 				</div>
 				<div class="flex flex-wrap items-center gap-2">
 					<a
 						href="/search"
-						class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+						class="inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
 					>
 						Live Search
 					</a>
 					<a
 						href="/postings/new"
-						class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+						class="inline-flex min-h-9 items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
 					>
 						Add Job Posting
 					</a>
 				</div>
 			</div>
-			if len(postings) == 0 {
-				<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-					<p class="text-sm font-medium text-slate-900">No Job Postings yet</p>
-					<p class="mt-1 text-sm text-slate-600">
-						Import openings from Agentur für Arbeit via Live Search or enter a Job Posting manually.
-					</p>
-					<div class="mt-4 flex flex-wrap justify-center gap-3">
-						<a
-							href="/search"
-							class="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-						>
-							Open Live Search
-						</a>
-						<a
-							href="/postings/new"
-							class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-						>
-							Add Job Posting manually
-						</a>
+			<search class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+				<form
+					id="inbox-filter-form"
+					method="get"
+					action="/postings"
+					aria-label="Filter Job Postings"
+					hx-get="/postings"
+					hx-target="#inbox-workspace"
+					hx-swap="outerHTML"
+					hx-replace-url="true"
+					class="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end"
+				>
+					<input id="inbox-filter-status" type="hidden" name="status" value={ string(vm.Filter.Status) }/>
+					<div class="sm:col-span-5">
+						<label for="inbox-search-query" class="block text-sm font-medium text-slate-700">
+							Keyword search
+						</label>
+						<input
+							id="inbox-search-query"
+							name="q"
+							type="search"
+							value={ vm.Filter.Query }
+							placeholder="Title, Company, location, or description..."
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							enterkeyhint="search"
+							hx-get="/postings"
+							hx-trigger="input changed delay:250ms, search"
+							hx-include="#inbox-filter-form"
+							hx-target="#inbox-workspace"
+							hx-swap="outerHTML"
+							hx-replace-url="true"
+							class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+						/>
 					</div>
-				</div>
+					<div class="sm:col-span-4">
+						<label for="inbox-company-filter" class="block text-sm font-medium text-slate-700">
+							Company
+						</label>
+						<select
+							id="inbox-company-filter"
+							name="company_id"
+							hx-get="/postings"
+							hx-trigger="change"
+							hx-include="#inbox-filter-form"
+							hx-target="#inbox-workspace"
+							hx-swap="outerHTML"
+							hx-replace-url="true"
+							class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+						>
+							<option value="">All Companies</option>
+							for _, co := range vm.Companies {
+								<option value={ co.ID } selected?={ co.ID == vm.Filter.CompanyID }>{ co.Name }</option>
+							}
+						</select>
+					</div>
+					<div class="flex items-center gap-2 sm:col-span-3 sm:justify-end">
+						<button
+							type="submit"
+							class="inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+						>
+							Filter
+						</button>
+						@inboxClearFilterControl(vm.Filter, false)
+					</div>
+				</form>
+			</search>
+			<div id="inbox-live-status" role="status" aria-live="polite" class="sr-only"></div>
+			@JobPostingInboxWorkspace(vm)
+		</div>
+	}
+}
+
+templ inboxClearFilterControl(filter InboxFilter, outOfBand bool) {
+	<span
+		id="inbox-filter-clear"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+	>
+		if filter.HasSearchFilters() {
+			<a
+				href={ templ.SafeURL(filter.ClearURL()) }
+				class="inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-2 text-sm font-medium text-slate-600 underline hover:text-slate-900"
+			>
+				Clear
+			</a>
+		}
+	</span>
+}
+
+templ JobPostingInboxWorkspace(vm JobPostingsInboxViewModel) {
+	<div id="inbox-workspace" class="space-y-5">
+		if vm.SyncFilterForm {
+			<input id="inbox-filter-status" type="hidden" name="status" value={ string(vm.Filter.Status) } hx-swap-oob="true"/>
+			@inboxClearFilterControl(vm.Filter, true)
+		}
+		<nav aria-label="Triage Status" class="inbox-tabs">
+			@inboxTabLink(jobposting.StatusNew, "New", "triage-count-new", vm.Inbox.Counts.New, vm.Filter)
+			@inboxTabLink(jobposting.StatusSaved, "Saved", "triage-count-saved", vm.Inbox.Counts.Saved, vm.Filter)
+			@inboxTabLink(jobposting.StatusDismissed, "Dismissed", "triage-count-dismissed", vm.Inbox.Counts.Dismissed, vm.Filter)
+		</nav>
+		<div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+			@inboxListColumn(vm.Inbox, vm.Filter, vm.CSRFToken, false)
+			<aside aria-label="Job Posting preview" class="lg:col-span-5 lg:sticky lg:top-6">
+				@JobPostingPreviewPanel(JobPostingPreviewData{
+					Posting:   vm.SelectedPosting,
+					Filter:    vm.Filter,
+					CSRFToken: vm.CSRFToken,
+				})
+			</aside>
+		</div>
+	</div>
+}
+
+templ inboxListColumn(inbox jobposting.InboxPage, filter InboxFilter, csrfToken string, outOfBand bool) {
+	<div
+		id="inbox-list-column"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+		class="space-y-4 lg:col-span-7"
+	>
+		<div id="inbox-list-container">
+			if len(inbox.Postings) == 0 {
+				@inboxEmptyState(inbox.Status, filter.HasSearchFilters())
 			} else {
-				<ul class="space-y-3">
-					for _, jp := range postings {
-						<li class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm hover:border-slate-300">
-							<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-								<div class="min-w-0 space-y-1">
-									<h2 class="text-base font-semibold text-slate-900">
-										<a href={ templ.SafeURL("/postings/" + jp.ID) } class="hover:underline">
-											{ jp.Title }
-										</a>
-									</h2>
-									<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
-										<a
-											href={ templ.SafeURL("/companies/" + jp.CompanyID) }
-											class="font-medium text-slate-800 hover:underline"
-										>
-											{ jp.CompanyName }
-										</a>
-										if jp.Location != "" {
-											<span>{ jp.Location }</span>
-										}
-										<span class="text-xs text-slate-500">{ formatSourceLabel(jp.Source) }</span>
-										if jp.PublishedAt != nil {
-											<span class="text-xs text-slate-500">Published { jp.PublishedAt.Format("2006-01-02") }</span>
-										}
-									</div>
-								</div>
-								<div class="flex items-center gap-2 shrink-0">
-									<span class={ triageBadgeClass(jp.TriageStatus) }>
-										{ jp.TriageStatus.Label() }
-									</span>
-								</div>
-							</div>
-						</li>
+				<ul id="inbox-postings-list" class="space-y-3">
+					for _, jp := range inbox.Postings {
+						@JobPostingCard(jp, filter, csrfToken)
 					}
 				</ul>
 			}
 		</div>
+		if inbox.TotalPages > 1 {
+			@inboxPagination(inbox, filter)
+		}
+	</div>
+}
+
+templ inboxTabLink(status jobposting.TriageStatus, label, countID string, count int, filter InboxFilter) {
+	<a
+		href={ templ.SafeURL(filter.TabURL(status)) }
+		hx-get={ filter.TabURL(status) }
+		hx-target="#inbox-workspace"
+		hx-swap="outerHTML"
+		hx-push-url="true"
+		if filter.Status == status {
+			aria-current="page"
+		}
+		class="inbox-tab inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+	>
+		<span>{ label }</span>
+		<span
+			id={ countID }
+			class="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+		>
+			{ strconv.Itoa(count) }
+		</span>
+	</a>
+}
+
+templ inboxEmptyState(status jobposting.TriageStatus, hasFilters bool) {
+	<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+		<p class="text-sm font-medium text-slate-900">{ inboxEmptyHeading(status, hasFilters) }</p>
+		<p class="mt-1 text-sm text-slate-600">
+			{ inboxEmptyDescription(status, hasFilters) }
+		</p>
+		if !hasFilters && status == jobposting.StatusNew {
+			<div class="mt-4 flex flex-wrap justify-center gap-3">
+				<a
+					href="/search"
+					class="inline-flex min-h-9 items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+				>
+					Open Live Search
+				</a>
+				<a
+					href="/postings/new"
+					class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Add Job Posting manually
+				</a>
+			</div>
+		}
+	</div>
+}
+
+templ JobPostingCard(jp jobposting.JobPosting, filter InboxFilter, csrfToken string) {
+	<li
+		id={ "posting-card-" + jp.ID }
+		class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm hover:border-slate-300"
+	>
+		<div class="space-y-3">
+			<div class="flex items-start justify-between gap-3">
+				<div class="min-w-0 space-y-1">
+					<h2 class="text-base font-semibold text-slate-900">
+						<a href={ templ.SafeURL("/postings/" + jp.ID) } class="hover:underline">
+							{ jp.Title }
+						</a>
+					</h2>
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+						<a
+							href={ templ.SafeURL("/companies/" + jp.CompanyID) }
+							class="font-medium text-slate-800 hover:underline"
+						>
+							{ jp.CompanyName }
+						</a>
+						if jp.Location != "" {
+							<span>{ jp.Location }</span>
+						}
+						<span class="text-xs text-slate-500">{ formatSourceLabel(jp.Source) }</span>
+						if jp.PublishedAt != nil {
+							<span class="text-xs text-slate-500">Published { jp.PublishedAt.Format("2006-01-02") }</span>
+						}
+					</div>
+				</div>
+				<span class={ triageBadgeClass(jp.TriageStatus) }>
+					{ jp.TriageStatus.Label() }
+				</span>
+			</div>
+			<div class="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+				<button
+					type="button"
+					hx-get={ filter.PreviewURL(jp.ID) }
+					hx-target="#posting-preview"
+					hx-swap="outerHTML"
+					aria-label={ "Preview " + jp.Title }
+					class="inline-flex min-h-8 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+				>
+					Preview
+				</button>
+				@triageActionButtons(jp, triageActionContext{
+					Filter:    filter,
+					Source:    TriageSourceCard,
+					Target:    "#posting-card-" + jp.ID,
+					CSRFToken: csrfToken,
+				})
+				<a
+					href={ templ.SafeURL(startApplicationURL(jp.ID)) }
+					aria-label={ "Start Application for " + jp.Title }
+					class="ml-auto inline-flex min-h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+				>
+					Start Application
+				</a>
+			</div>
+		</div>
+	</li>
+}
+
+templ triageActionButtons(jp jobposting.JobPosting, actionCtx triageActionContext) {
+	if jp.TriageStatus != jobposting.StatusSaved {
+		@triageActionForm(jp, jobposting.StatusSaved, "Save", "Save "+jp.Title, actionCtx, "inline-flex min-h-8 items-center rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer")
 	}
+	if jp.TriageStatus != jobposting.StatusDismissed {
+		@triageActionForm(jp, jobposting.StatusDismissed, "Dismiss", "Dismiss "+jp.Title, actionCtx, "inline-flex min-h-8 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer")
+	}
+	if jp.TriageStatus != jobposting.StatusNew {
+		@triageActionForm(jp, jobposting.StatusNew, "Restore to Inbox", "Restore to Inbox "+jp.Title, actionCtx, "inline-flex min-h-8 items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-60 cursor-pointer")
+	}
+}
+
+templ triageActionForm(jp jobposting.JobPosting, targetStatus jobposting.TriageStatus, label, ariaLabel string, actionCtx triageActionContext, buttonClass string) {
+	<form
+		method="post"
+		action={ templ.SafeURL("/postings/" + jp.ID + "/triage") }
+		hx-post={ "/postings/" + jp.ID + "/triage" }
+		hx-target={ actionCtx.Target }
+		hx-swap="outerHTML"
+		if actionCtx.Source == TriageSourceCard {
+			hx-include="#active-preview-id"
+		}
+		hx-disabled-elt="find button"
+		class="inline"
+	>
+		<input type="hidden" name="_csrf" value={ actionCtx.CSRFToken }/>
+		<input type="hidden" name="status" value={ string(targetStatus) }/>
+		<input type="hidden" name="current_status" value={ string(actionCtx.Filter.Status) }/>
+		<input type="hidden" name="company_id" value={ actionCtx.Filter.CompanyID }/>
+		<input type="hidden" name="q" value={ actionCtx.Filter.Query }/>
+		<input type="hidden" name="page" value={ strconv.Itoa(actionCtx.Filter.Page) }/>
+		<input type="hidden" name="source" value={ string(actionCtx.Source) }/>
+		<button type="submit" aria-label={ ariaLabel } class={ buttonClass }>
+			{ label }
+		</button>
+	</form>
+}
+
+templ JobPostingPreviewPanel(data JobPostingPreviewData) {
+	<section
+		id="posting-preview"
+		if data.OutOfBand {
+			hx-swap-oob="outerHTML"
+		}
+		class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+	>
+		if data.Posting == nil {
+			<input id="active-preview-id" type="hidden" name="preview_id" value=""/>
+			<div class="py-8 text-center">
+				<h2 class="text-sm font-semibold text-slate-900">Job Posting preview</h2>
+				<p class="mt-1 text-sm text-slate-500">
+					Select any Job Posting to inspect its preserved full description text before triaging.
+				</p>
+			</div>
+		} else {
+			<input id="active-preview-id" type="hidden" name="preview_id" value={ data.Posting.ID }/>
+			<div class="space-y-4">
+				<div class="space-y-2">
+					<div class="flex items-start justify-between gap-2">
+						<h2 class="text-lg font-semibold text-slate-900">
+							<a href={ templ.SafeURL("/postings/" + data.Posting.ID) } class="hover:underline">
+								{ data.Posting.Title }
+							</a>
+						</h2>
+						<span class={ triageBadgeClass(data.Posting.TriageStatus) }>
+							{ data.Posting.TriageStatus.Label() }
+						</span>
+					</div>
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+						<a
+							href={ templ.SafeURL("/companies/" + data.Posting.CompanyID) }
+							class="font-medium text-slate-900 hover:underline"
+						>
+							{ data.Posting.CompanyName }
+						</a>
+						if data.Posting.Location != "" {
+							<span>{ data.Posting.Location }</span>
+						}
+						<span class="text-xs text-slate-500">{ formatSourceLabel(data.Posting.Source) }</span>
+					</div>
+				</div>
+				if data.StatusMessage != "" {
+					<div role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+						{ data.StatusMessage }
+					</div>
+				}
+				<div class="flex flex-wrap items-center gap-2 border-y border-slate-100 py-3">
+					@triageActionButtons(*data.Posting, triageActionContext{
+						Filter:    data.Filter,
+						Source:    TriageSourcePreview,
+						Target:    "#posting-preview",
+						CSRFToken: data.CSRFToken,
+					})
+					<a
+						href={ templ.SafeURL(startApplicationURL(data.Posting.ID)) }
+						class="inline-flex min-h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+					>
+						Start Application
+					</a>
+				</div>
+				<div class="space-y-2">
+					<div class="flex items-center justify-between gap-2">
+						<h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+							Preserved Description Snapshot
+						</h3>
+						<div class="flex items-center gap-3 text-xs">
+							<a
+								href={ templ.SafeURL("/postings/" + data.Posting.ID) }
+								class="font-medium text-slate-700 hover:text-slate-900 underline"
+							>
+								Full detail
+							</a>
+							if data.Posting.ExternalURL != "" {
+								<a
+									href={ templ.SafeURL(data.Posting.ExternalURL) }
+									target="_blank"
+									rel="noopener noreferrer"
+									class="font-medium text-emerald-700 hover:underline"
+								>
+									Original ↗
+								</a>
+							}
+						</div>
+					</div>
+					if data.Posting.Description != "" {
+						<div class="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-100 bg-slate-50/60 p-3.5 text-sm leading-relaxed text-slate-800">
+							{ data.Posting.Description }
+						</div>
+					} else {
+						<p class="rounded-lg border border-slate-100 bg-slate-50/60 p-3.5 text-sm text-slate-400">
+							No description text was provided for this Job Posting.
+						</p>
+					}
+				</div>
+			</div>
+		}
+	</section>
+}
+
+templ JobPostingTriageHTMXResponse(data JobPostingTriageResponseData) {
+	if data.Source == TriageSourcePreview {
+		@JobPostingPreviewPanel(JobPostingPreviewData{
+			Posting:       &data.Posting,
+			Filter:        data.Filter,
+			CSRFToken:     data.CSRFToken,
+			StatusMessage: data.StatusMessage,
+		})
+		if data.RefreshedPage == nil && data.Posting.TriageStatus != data.Filter.Status {
+			<li id={ "posting-card-" + data.Posting.ID } hx-swap-oob="delete"></li>
+		}
+	} else {
+		if data.RefreshedPage == nil && data.Posting.TriageStatus == data.Filter.Status {
+			@JobPostingCard(data.Posting, data.Filter, data.CSRFToken)
+		}
+		if data.SyncPreview {
+			@JobPostingPreviewPanel(JobPostingPreviewData{
+				Posting:       &data.Posting,
+				Filter:        data.Filter,
+				CSRFToken:     data.CSRFToken,
+				StatusMessage: data.StatusMessage,
+				OutOfBand:     true,
+			})
+		}
+	}
+	if data.RefreshedPage != nil {
+		@inboxListColumn(*data.RefreshedPage, data.Filter, data.CSRFToken, true)
+	}
+	<span
+		id="triage-count-new"
+		hx-swap-oob="true"
+		class="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+	>
+		{ strconv.Itoa(data.Counts.New) }
+	</span>
+	<span
+		id="triage-count-saved"
+		hx-swap-oob="true"
+		class="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+	>
+		{ strconv.Itoa(data.Counts.Saved) }
+	</span>
+	<span
+		id="triage-count-dismissed"
+		hx-swap-oob="true"
+		class="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+	>
+		{ strconv.Itoa(data.Counts.Dismissed) }
+	</span>
+	<div id="inbox-live-status" role="status" aria-live="polite" hx-swap-oob="true" class="sr-only">
+		{ data.StatusMessage }
+	</div>
+}
+
+templ inboxPagination(inbox jobposting.InboxPage, filter InboxFilter) {
+	<nav aria-label="Inbox pagination" class="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+		<span class="text-slate-600">
+			Page { strconv.Itoa(inbox.Page) } of { strconv.Itoa(inbox.TotalPages) } ({ strconv.Itoa(inbox.TotalCount) } { inbox.Status.Label() })
+		</span>
+		<div class="flex items-center gap-2">
+			if inbox.Page > 1 {
+				<a
+					href={ templ.SafeURL(filter.PageURL(inbox.Page - 1)) }
+					hx-get={ filter.PageURL(inbox.Page - 1) }
+					hx-target="#inbox-workspace"
+					hx-swap="outerHTML"
+					hx-push-url="true"
+					class="inline-flex min-h-8 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Previous
+				</a>
+			}
+			if inbox.Page < inbox.TotalPages {
+				<a
+					href={ templ.SafeURL(filter.PageURL(inbox.Page + 1)) }
+					hx-get={ filter.PageURL(inbox.Page + 1) }
+					hx-target="#inbox-workspace"
+					hx-swap="outerHTML"
+					hx-push-url="true"
+					class="inline-flex min-h-8 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Next
+				</a>
+			}
+		</div>
+	</nav>
+}
+
+templ JobPostingDetailTriageBar(posting jobposting.JobPosting, csrfToken, statusMessage string) {
+	<section id="posting-detail-triage" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<div class="flex items-center gap-2">
+				<span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Triage Status</span>
+				<span class={ triageBadgeClass(posting.TriageStatus) }>
+					{ posting.TriageStatus.Label() }
+				</span>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				@triageActionButtons(posting, triageActionContext{
+					Filter:    InboxFilter{Status: posting.TriageStatus, Page: 1},
+					Source:    TriageSourceDetail,
+					Target:    "#posting-detail-triage",
+					CSRFToken: csrfToken,
+				})
+				<a
+					href={ templ.SafeURL(startApplicationURL(posting.ID)) }
+					class="inline-flex min-h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+				>
+					Start Application
+				</a>
+			</div>
+		</div>
+		if statusMessage != "" {
+			<div role="status" aria-live="polite" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+				{ statusMessage }
+			</div>
+		}
+	</section>
 }
 
 templ JobPostingNewPage(user auth.User, data JobPostingFormData) {
@@ -298,14 +905,9 @@ templ JobPostingDetailPage(user auth.User, posting jobposting.JobPosting, csrfTo
 			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="space-y-2">
 					<a href="/postings" class="text-sm font-medium text-slate-600 hover:text-slate-900">
-						← Back to Job Postings
+						← Back to Job Postings Inbox
 					</a>
-					<div class="flex flex-wrap items-center gap-3">
-						<h1 class="text-2xl font-bold tracking-tight text-slate-900">{ posting.Title }</h1>
-						<span class={ triageBadgeClass(posting.TriageStatus) }>
-							{ posting.TriageStatus.Label() }
-						</span>
-					</div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">{ posting.Title }</h1>
 					<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
 						<a
 							href={ templ.SafeURL("/companies/" + posting.CompanyID) }
@@ -330,6 +932,7 @@ templ JobPostingDetailPage(user auth.User, posting jobposting.JobPosting, csrfTo
 					</a>
 				}
 			</div>
+			@JobPostingDetailTriageBar(posting, csrfToken, "")
 			<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 				<h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">Metadata</h2>
 				<dl class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">

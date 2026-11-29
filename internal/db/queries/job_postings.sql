@@ -71,3 +71,50 @@ FROM job_postings
 WHERE user_id = $1
   AND source = $2
   AND external_id = ANY(sqlc.arg(external_ids)::text[]);
+
+-- name: ListJobPostingsFiltered :many
+SELECT
+    sqlc.embed(jp),
+    c.name AS company_name
+FROM job_postings jp
+JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
+WHERE jp.user_id = sqlc.arg(user_id)
+  AND jp.triage_status = sqlc.arg(triage_status)
+  AND (sqlc.narg(company_id)::uuid IS NULL OR jp.company_id = sqlc.narg(company_id)::uuid)
+  AND (
+      sqlc.narg(query)::text IS NULL
+      OR jp.title ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR c.name ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR COALESCE(jp.location, '') ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR jp.description ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+  )
+ORDER BY jp.imported_at DESC, jp.id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: CountJobPostingsByTriageStatus :one
+SELECT
+    COUNT(*) FILTER (WHERE jp.triage_status = 'new')::bigint AS new_count,
+    COUNT(*) FILTER (WHERE jp.triage_status = 'saved')::bigint AS saved_count,
+    COUNT(*) FILTER (WHERE jp.triage_status = 'dismissed')::bigint AS dismissed_count
+FROM job_postings jp
+JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
+WHERE jp.user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(company_id)::uuid IS NULL OR jp.company_id = sqlc.narg(company_id)::uuid)
+  AND (
+      sqlc.narg(query)::text IS NULL
+      OR jp.title ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR c.name ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR COALESCE(jp.location, '') ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+      OR jp.description ILIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\'
+  );
+
+-- name: UpdateJobPostingTriageStatus :one
+UPDATE job_postings jp
+SET triage_status = sqlc.arg(triage_status),
+    updated_at = NOW()
+FROM companies c
+WHERE jp.id = sqlc.arg(id)
+  AND jp.user_id = sqlc.arg(user_id)
+  AND c.id = jp.company_id
+  AND c.user_id = jp.user_id
+RETURNING sqlc.embed(jp), c.name AS company_name;
