@@ -12,11 +12,11 @@ import (
 	"github.com/zoranstankovic/gohunt/internal/application"
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
+	"github.com/zoranstankovic/gohunt/internal/dashboard"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/jobsource"
 	"github.com/zoranstankovic/gohunt/internal/savedsearch"
 	workersync "github.com/zoranstankovic/gohunt/internal/sync"
-	"github.com/zoranstankovic/gohunt/internal/web/views"
 )
 
 // DBPinger checks database connectivity for health probes.
@@ -81,6 +81,11 @@ type ApplicationService interface {
 	UpdateDetails(ctx context.Context, userID, id string, input application.UpdateDetailsInput) (application.Application, error)
 }
 
+// DashboardService defines per-User Dashboard overview aggregation used by the authenticated home route.
+type DashboardService interface {
+	GetOverview(ctx context.Context, userID string) (dashboard.Overview, error)
+}
+
 // Dependencies holds the collaborators and configuration needed to construct the HTTP server.
 type Dependencies struct {
 	Pinger        DBPinger
@@ -90,6 +95,7 @@ type Dependencies struct {
 	Applications  ApplicationService
 	SavedSearches SavedSearchService
 	Syncer        SavedSearchSyncer
+	Dashboard     DashboardService
 	StaticFS      fs.FS
 	SecureCookies bool
 }
@@ -122,10 +128,8 @@ func New(deps Dependencies) *echo.Echo {
 	e.POST("/login", ah.login)
 
 	protected := e.Group("", requireAuth(deps.Auth, deps.SecureCookies))
-	protected.GET("/", func(c *echo.Context) error {
-		user, _ := auth.UserFromContext(c.Request().Context())
-		return render(c, http.StatusOK, views.Home(user, csrfTokenFromContext(c)))
-	})
+	dh := &dashboardHandlers{dashboard: deps.Dashboard}
+	protected.GET("/", dh.show)
 	protected.POST("/logout", ah.logout)
 
 	if deps.Companies != nil {

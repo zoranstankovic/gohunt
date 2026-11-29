@@ -1,0 +1,199 @@
+package views
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/zoranstankovic/gohunt/internal/application"
+	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/dashboard"
+)
+
+func dashboardStageCountID(stage application.Stage) string {
+	return "dashboard-stage-count-" + string(stage)
+}
+
+func dashboardStageURL(stage application.Stage) string {
+	return "/applications?stage=" + string(stage)
+}
+
+templ DashboardPage(user auth.User, overview dashboard.Overview, csrfToken string) {
+	@Layout("Dashboard — GoHunt", &user, csrfToken) {
+		<div class="space-y-8">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Dashboard</h1>
+					<p class="mt-1 text-sm text-slate-600">
+						Live overview of your Job Postings Inbox, Applications pipeline, upcoming follow-ups, and Status History.
+					</p>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<a
+						href="/search"
+						class="inline-flex min-h-9 items-center justify-center rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"
+					>
+						Live Search
+					</a>
+					<a
+						href="/applications/new"
+						class="inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						New Application
+					</a>
+				</div>
+			</div>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<a
+					href="/postings?status=new"
+					class="block rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+				>
+					<article class="flex flex-col gap-1">
+						<h2 class="text-sm font-medium text-slate-600">New Job Postings in Inbox</h2>
+						<p id="dashboard-new-postings-count" class="text-3xl font-bold tracking-tight text-slate-900">
+							{ strconv.Itoa(overview.NewPostingsCount) }
+						</p>
+						<p class="text-xs text-slate-500">Unreviewed Job Postings waiting for triage</p>
+					</article>
+				</a>
+				<a
+					href="/applications"
+					class="block rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+				>
+					<article class="flex flex-col gap-1">
+						<h2 class="text-sm font-medium text-slate-600">Total Applications</h2>
+						<p id="dashboard-total-applications-count" class="text-3xl font-bold tracking-tight text-slate-900">
+							{ strconv.Itoa(overview.StageCounts.Total) }
+						</p>
+						<p class="text-xs text-slate-500">Tracked across all Application Stages</p>
+					</article>
+				</a>
+			</div>
+			<section class="space-y-3">
+				<div class="flex items-center justify-between">
+					<h2 class="text-base font-semibold text-slate-900">Applications by Stage</h2>
+					<a href="/applications" class="text-sm font-medium text-slate-700 hover:text-slate-900">
+						View all Applications
+					</a>
+				</div>
+				<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+					for _, stage := range application.AllStages {
+						<a
+							href={ templ.SafeURL(dashboardStageURL(stage)) }
+							class="block rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+						>
+							<article class="flex flex-col gap-2">
+								<h3 class="text-xs font-medium text-slate-600">
+									<span class={ applicationStageBadgeClass(stage) }>{ stage.Label() }</span>
+								</h3>
+								<p id={ dashboardStageCountID(stage) } class="text-2xl font-bold tracking-tight text-slate-900">
+									{ strconv.Itoa(overview.StageCounts.For(stage)) }
+								</p>
+							</article>
+						</a>
+					}
+				</div>
+			</section>
+			<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+				<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base font-semibold text-slate-900">Upcoming Follow-Ups</h2>
+						<a href="/applications" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+							View all Applications
+						</a>
+					</div>
+					if len(overview.UpcomingFollowUps) == 0 {
+						<div class="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
+							<p class="font-medium text-slate-800">No upcoming follow-ups scheduled</p>
+							<p class="mt-1 text-xs text-slate-600">
+								Set a next step date on an active Application to keep interviews and follow-ups on your radar.
+							</p>
+						</div>
+					} else {
+						<ol role="list" class="mt-4 divide-y divide-slate-200">
+							for _, item := range overview.UpcomingFollowUps {
+								<li class="py-3 first:pt-0 last:pb-0">
+									<div class="flex items-start justify-between gap-3">
+										<div class="min-w-0">
+											<a
+												href={ templ.SafeURL("/applications/" + item.ApplicationID) }
+												class="font-medium text-slate-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+											>
+												{ item.RoleTitle }
+											</a>
+											<p class="mt-0.5 text-xs text-slate-600">{ item.CompanyName }</p>
+										</div>
+										<div class="flex shrink-0 flex-col items-end gap-1">
+											<time
+												datetime={ item.NextStepAt.UTC().Format("2006-01-02") }
+												class="text-xs font-semibold text-slate-900"
+											>
+												{ item.NextStepAt.UTC().Format("2006-01-02") }
+											</time>
+											<span class={ applicationStageBadgeClass(item.Stage) }>{ item.Stage.Label() }</span>
+										</div>
+									</div>
+								</li>
+							}
+						</ol>
+					}
+				</section>
+				<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base font-semibold text-slate-900">Recent Status History</h2>
+						<a href="/applications" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+							View all Applications
+						</a>
+					</div>
+					if len(overview.RecentStatusHistory) == 0 {
+						<div class="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
+							<p class="font-medium text-slate-800">No Status History yet</p>
+							<p class="mt-1 text-xs text-slate-600">
+								Create an Application or advance an Application Stage to record Status History entries here.
+							</p>
+						</div>
+					} else {
+						<ol role="list" class="mt-4 divide-y divide-slate-200">
+							for _, entry := range overview.RecentStatusHistory {
+								<li class="py-3 first:pt-0 last:pb-0">
+									<div class="flex items-start justify-between gap-3">
+										<div class="min-w-0 space-y-1">
+											<div>
+												<a
+													href={ templ.SafeURL("/applications/" + entry.ApplicationID) }
+													class="font-medium text-slate-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+												>
+													{ entry.RoleTitle }
+												</a>
+												<span class="text-xs text-slate-500"> · { entry.CompanyName }</span>
+											</div>
+											<div class="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+												if entry.FromStage != "" {
+													<span class={ applicationStageBadgeClass(entry.FromStage) }>{ entry.FromStage.Label() }</span>
+													<span aria-hidden="true">→</span>
+													<span class="sr-only">to</span>
+													<span class={ applicationStageBadgeClass(entry.ToStage) }>{ entry.ToStage.Label() }</span>
+												} else {
+													<span>Started in</span>
+													<span class={ applicationStageBadgeClass(entry.ToStage) }>{ entry.ToStage.Label() }</span>
+												}
+											</div>
+											if entry.Note != "" {
+												<p class="text-xs text-slate-600">{ entry.Note }</p>
+											}
+										</div>
+										<time
+											datetime={ entry.ChangedAt.UTC().Format(time.RFC3339) }
+											class="shrink-0 text-xs text-slate-500"
+										>
+											{ entry.ChangedAt.UTC().Format("2006-01-02 15:04 UTC") }
+										</time>
+									</div>
+								</li>
+							}
+						</ol>
+					}
+				</section>
+			</div>
+		</div>
+	}
+}

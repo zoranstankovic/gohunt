@@ -17,6 +17,7 @@ import (
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/config"
+	"github.com/zoranstankovic/gohunt/internal/dashboard"
 	"github.com/zoranstankovic/gohunt/internal/db"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/jobsource/arbeitsagentur"
@@ -66,6 +67,8 @@ func run(logger *slog.Logger) error {
 	savedSearchStore := savedsearch.NewPostgresStore(pool)
 	savedSearchService := savedsearch.NewService(savedSearchStore)
 	syncWorker := workersync.NewWorker(savedSearchStore, postingService, workersync.WithLogger(logger))
+	dashboardStore := dashboard.NewPostgresStore(pool)
+	dashboardService := dashboard.NewService(dashboardStore)
 
 	e := server.New(server.Dependencies{
 		Pinger:        pool,
@@ -75,6 +78,7 @@ func run(logger *slog.Logger) error {
 		Applications:  applicationService,
 		SavedSearches: savedSearchService,
 		Syncer:        syncWorker,
+		Dashboard:     dashboardService,
 		StaticFS:      os.DirFS("web/static"),
 		SecureCookies: cfg.Env == "production",
 	})
