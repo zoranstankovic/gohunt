@@ -13,6 +13,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/zoranstankovic/gohunt/internal/application"
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/config"
@@ -60,6 +61,8 @@ func run(logger *slog.Logger) error {
 	aaClient := arbeitsagentur.NewClient()
 	postingStore := jobposting.NewPostgresStore(pool)
 	postingService := jobposting.NewService(postingStore, companyService, aaClient)
+	applicationStore := application.NewPostgresStore(pool)
+	applicationService := application.NewService(applicationStore, companyService, postingService)
 	savedSearchStore := savedsearch.NewPostgresStore(pool)
 	savedSearchService := savedsearch.NewService(savedSearchStore)
 	syncWorker := workersync.NewWorker(savedSearchStore, postingService, workersync.WithLogger(logger))
@@ -69,6 +72,7 @@ func run(logger *slog.Logger) error {
 		Auth:          authService,
 		Companies:     companyService,
 		JobPostings:   postingService,
+		Applications:  applicationService,
 		SavedSearches: savedSearchService,
 		Syncer:        syncWorker,
 		StaticFS:      os.DirFS("web/static"),

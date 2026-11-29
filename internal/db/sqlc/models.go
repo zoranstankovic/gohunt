@@ -8,6 +8,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Application struct {
+	ID           pgtype.UUID        `json:"id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	CompanyID    pgtype.UUID        `json:"company_id"`
+	JobPostingID pgtype.UUID        `json:"job_posting_id"`
+	RoleTitle    string             `json:"role_title"`
+	Stage        string             `json:"stage"`
+	AppliedAt    pgtype.Timestamptz `json:"applied_at"`
+	NextStepAt   pgtype.Timestamptz `json:"next_step_at"`
+	Notes        string             `json:"notes"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ApplicationStatusHistory struct {
+	ID            pgtype.UUID        `json:"id"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	FromStage     pgtype.Text        `json:"from_stage"`
+	ToStage       string             `json:"to_stage"`
+	Note          string             `json:"note"`
+	ChangedAt     pgtype.Timestamptz `json:"changed_at"`
+}
+
 type Company struct {
 	ID                   pgtype.UUID        `json:"id"`
 	UserID               pgtype.UUID        `json:"user_id"`

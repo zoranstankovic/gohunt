@@ -98,7 +98,7 @@ func Layout(title string, user *auth.User, csrfToken string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if user != nil {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<nav aria-label=\"Primary\" class=\"flex items-center gap-4 text-sm\"><a href=\"/search\" class=\"font-medium text-slate-700 hover:text-slate-900\">Live Search</a> <a href=\"/saved-searches\" class=\"font-medium text-slate-700 hover:text-slate-900\">Saved Searches</a> <a href=\"/postings\" class=\"font-medium text-slate-700 hover:text-slate-900\">Job Postings</a> <a href=\"/companies\" class=\"font-medium text-slate-700 hover:text-slate-900\">Companies</a></nav>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<nav aria-label=\"Primary\" class=\"flex items-center gap-4 text-sm\"><a href=\"/search\" class=\"font-medium text-slate-700 hover:text-slate-900\">Live Search</a> <a href=\"/saved-searches\" class=\"font-medium text-slate-700 hover:text-slate-900\">Saved Searches</a> <a href=\"/postings\" class=\"font-medium text-slate-700 hover:text-slate-900\">Job Postings</a> <a href=\"/applications\" class=\"font-medium text-slate-700 hover:text-slate-900\">Applications</a> <a href=\"/companies\" class=\"font-medium text-slate-700 hover:text-slate-900\">Companies</a></nav>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -115,7 +115,7 @@ func Layout(title string, user *auth.User, csrfToken string) templ.Component {
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(user.Email)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/layout.templ`, Line: 58, Col: 48}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/layout.templ`, Line: 59, Col: 48}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {
@@ -128,7 +128,7 @@ func Layout(title string, user *auth.User, csrfToken string) templ.Component {
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(csrfToken).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/layout.templ`, Line: 60, Col: 59}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/views/layout.templ`, Line: 61, Col: 59}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 			if templ_7745c5c3_Err != nil {
