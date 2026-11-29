@@ -154,6 +154,27 @@ func (c StageCounts) For(stage Stage) int {
 	}
 }
 
+// Add increments the count for stage and updates Total.
+func (c *StageCounts) Add(stage Stage, n int) {
+	switch stage {
+	case StageWishlist:
+		c.Wishlist += n
+	case StageApplied:
+		c.Applied += n
+	case StageInterviewing:
+		c.Interviewing += n
+	case StageOffer:
+		c.Offer += n
+	case StageRejected:
+		c.Rejected += n
+	case StageWithdrawn:
+		c.Withdrawn += n
+	case StageGhosted:
+		c.Ghosted += n
+	}
+	c.Total += n
+}
+
 // ListFilter specifies filtering parameters for listing Applications.
 type ListFilter struct {
 	Stage Stage
