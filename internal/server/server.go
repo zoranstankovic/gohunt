@@ -40,7 +40,7 @@ type CompanyService interface {
 	Delete(ctx context.Context, userID, id string) error
 }
 
-// JobPostingService defines per-User Job Posting search, import, manual entry, and query operations.
+// JobPostingService defines per-User Job Posting search, import, manual entry, Inbox triage, and query operations.
 type JobPostingService interface {
 	SearchExternal(ctx context.Context, userID string, params jobsource.SearchParams) (jobposting.ExternalSearchResult, error)
 	ImportExternal(ctx context.Context, userID, externalID string) (jobposting.ImportResult, error)
@@ -48,6 +48,9 @@ type JobPostingService interface {
 	Get(ctx context.Context, userID, id string) (jobposting.JobPosting, error)
 	ListByUser(ctx context.Context, userID string) ([]jobposting.JobPosting, error)
 	ListByCompany(ctx context.Context, userID, companyID string) ([]jobposting.JobPosting, error)
+	ListInbox(ctx context.Context, userID string, filter jobposting.ListFilter) (jobposting.InboxPage, error)
+	CountByTriageStatus(ctx context.Context, userID, companyID, query string) (jobposting.TriageCounts, error)
+	UpdateTriageStatus(ctx context.Context, userID, id string, status jobposting.TriageStatus) (jobposting.JobPosting, error)
 }
 
 // SavedSearchService defines per-User Saved Search CRUD operations used by HTTP handlers.
@@ -139,6 +142,8 @@ func New(deps Dependencies) *echo.Echo {
 		protected.GET("/postings/new", jh.showNew)
 		protected.POST("/postings", jh.create)
 		protected.GET("/postings/:id", jh.show)
+		protected.GET("/postings/:id/preview", jh.preview)
+		protected.POST("/postings/:id/triage", jh.triage)
 	}
 
 	if deps.SavedSearches != nil {

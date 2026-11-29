@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -166,6 +167,84 @@ func (p *PostgresStore) ListByCompany(ctx context.Context, userID, companyID str
 	return out, nil
 }
 
+func (p *PostgresStore) ListFiltered(ctx context.Context, userID string, filter ListFilter) ([]JobPosting, error) {
+	uid, cid, query, invalidCompany, err := parseFilterArgs(userID, filter.CompanyID, filter.Query)
+	if err != nil {
+		return nil, err
+	}
+	if invalidCompany {
+		return []JobPosting{}, nil
+	}
+
+	offset := int32((filter.Page - 1) * filter.PageSize)
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := p.queries.ListJobPostingsFiltered(ctx, sqlc.ListJobPostingsFilteredParams{
+		UserID:       uid,
+		TriageStatus: string(filter.Status),
+		CompanyID:    cid,
+		Query:        query,
+		PageOffset:   offset,
+		PageLimit:    int32(filter.PageSize),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list filtered job postings: %w", err)
+	}
+	out := make([]JobPosting, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, fromSQLCModel(row.JobPosting, row.CompanyName))
+	}
+	return out, nil
+}
+
+func (p *PostgresStore) CountByTriageStatus(ctx context.Context, userID, companyID, query string) (TriageCounts, error) {
+	uid, cid, q, invalidCompany, err := parseFilterArgs(userID, companyID, query)
+	if err != nil {
+		return TriageCounts{}, err
+	}
+	if invalidCompany {
+		return TriageCounts{}, nil
+	}
+
+	row, err := p.queries.CountJobPostingsByTriageStatus(ctx, sqlc.CountJobPostingsByTriageStatusParams{
+		UserID:    uid,
+		CompanyID: cid,
+		Query:     q,
+	})
+	if err != nil {
+		return TriageCounts{}, fmt.Errorf("count job postings by triage status: %w", err)
+	}
+	return TriageCounts{
+		New:       int(row.NewCount),
+		Saved:     int(row.SavedCount),
+		Dismissed: int(row.DismissedCount),
+	}, nil
+}
+
+func parseFilterArgs(userID, companyID, query string) (pgtype.UUID, pgtype.UUID, pgtype.Text, bool, error) {
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return pgtype.UUID{}, pgtype.UUID{}, pgtype.Text{}, false, fmt.Errorf("parse user id %q: %w", userID, err)
+	}
+
+	var cid pgtype.UUID
+	if companyID != "" {
+		parsed, err := parseUUID(companyID)
+		if err != nil {
+			return uid, pgtype.UUID{}, pgtype.Text{}, true, nil
+		}
+		cid = parsed
+	}
+
+	var q pgtype.Text
+	if query != "" {
+		q = pgtype.Text{String: escapeLikePattern(query), Valid: true}
+	}
+	return uid, cid, q, false, nil
+}
+
 func (p *PostgresStore) ListImportedExternalIDs(ctx context.Context, userID, source string, externalIDs []string) (map[string]string, error) {
 	if len(externalIDs) == 0 {
 		return map[string]string{}, nil
@@ -192,6 +271,30 @@ func (p *PostgresStore) ListImportedExternalIDs(ctx context.Context, userID, sou
 	return out, nil
 }
 
+func (p *PostgresStore) UpdateTriageStatus(ctx context.Context, userID, id string, status TriageStatus) (JobPosting, error) {
+	pid, err := parseUUID(id)
+	if err != nil {
+		return JobPosting{}, ErrNotFound
+	}
+	uid, err := parseUUID(userID)
+	if err != nil {
+		return JobPosting{}, fmt.Errorf("parse user id %q: %w", userID, err)
+	}
+
+	row, err := p.queries.UpdateJobPostingTriageStatus(ctx, sqlc.UpdateJobPostingTriageStatusParams{
+		ID:           pid,
+		UserID:       uid,
+		TriageStatus: string(status),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return JobPosting{}, ErrNotFound
+		}
+		return JobPosting{}, fmt.Errorf("update job posting triage status: %w", err)
+	}
+	return fromSQLCModel(row.JobPosting, row.CompanyName), nil
+}
+
 func parseUUID(raw string) (pgtype.UUID, error) {
 	var id pgtype.UUID
 	if err := id.Scan(raw); err != nil {
@@ -205,6 +308,11 @@ func nullableText(s string) pgtype.Text {
 		return pgtype.Text{}
 	}
 	return pgtype.Text{String: s, Valid: true}
+}
+
+func escapeLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 func nullableTimestamptz(t *time.Time) pgtype.Timestamptz {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -21,11 +22,167 @@ type jobPostingHandlers struct {
 
 func (h *jobPostingHandlers) list(c *echo.Context) error {
 	user, _ := auth.UserFromContext(c.Request().Context())
-	postings, err := h.postings.ListByUser(c.Request().Context(), user.ID)
+
+	filter := views.InboxFilter{
+		Status:    parseTriageStatusOrDefault(c.QueryParam("status")),
+		CompanyID: strings.TrimSpace(c.QueryParam("company_id")),
+		Query:     strings.TrimSpace(c.QueryParam("q")),
+		Page:      parsePositiveInt(c.QueryParam("page"), 1),
+	}
+
+	inbox, err := h.postings.ListInbox(c.Request().Context(), user.ID, jobposting.ListFilter{
+		Status:    filter.Status,
+		CompanyID: filter.CompanyID,
+		Query:     filter.Query,
+		Page:      filter.Page,
+	})
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, views.JobPostingsPage(user, postings, csrfTokenFromContext(c)))
+	filter.Page = inbox.Page
+
+	var selected *jobposting.JobPosting
+	if len(inbox.Postings) > 0 {
+		p := inbox.Postings[0]
+		selected = &p
+	}
+
+	csrfToken := csrfTokenFromContext(c)
+	if isHTMXRequest(c) && c.Request().Header.Get("HX-Target") == "inbox-workspace" {
+		return render(c, http.StatusOK, views.JobPostingInboxWorkspace(views.JobPostingsInboxViewModel{
+			Inbox:           inbox,
+			Filter:          filter,
+			SelectedPosting: selected,
+			CSRFToken:       csrfToken,
+			SyncFilterForm:  true,
+		}))
+	}
+
+	companies, err := h.loadCompanies(c, user.ID)
+	if err != nil {
+		return err
+	}
+
+	return render(c, http.StatusOK, views.JobPostingsPage(user, views.JobPostingsInboxViewModel{
+		Inbox:           inbox,
+		Companies:       companies,
+		Filter:          filter,
+		SelectedPosting: selected,
+		CSRFToken:       csrfToken,
+	}))
+}
+
+func (h *jobPostingHandlers) preview(c *echo.Context) error {
+	user, _ := auth.UserFromContext(c.Request().Context())
+	posting, err := h.postings.Get(c.Request().Context(), user.ID, c.Param("id"))
+	if err != nil {
+		if errors.Is(err, jobposting.ErrNotFound) {
+			return render(c, http.StatusNotFound, views.JobPostingNotFoundPage(
+				user,
+				csrfTokenFromContext(c),
+				"The requested Job Posting could not be found.",
+			))
+		}
+		return err
+	}
+
+	if !isHTMXRequest(c) {
+		return redirect(c, "/postings/"+posting.ID)
+	}
+
+	return render(c, http.StatusOK, views.JobPostingPreviewPanel(views.JobPostingPreviewData{
+		Posting: &posting,
+		Filter: views.InboxFilter{
+			Status:    parseTriageStatusOrDefault(c.QueryParam("status")),
+			CompanyID: strings.TrimSpace(c.QueryParam("company_id")),
+			Query:     strings.TrimSpace(c.QueryParam("q")),
+			Page:      parsePositiveInt(c.QueryParam("page"), 1),
+		},
+		CSRFToken: csrfTokenFromContext(c),
+	}))
+}
+
+func (h *jobPostingHandlers) triage(c *echo.Context) error {
+	user, _ := auth.UserFromContext(c.Request().Context())
+
+	targetStatus, err := jobposting.ParseTriageStatus(c.FormValue("status"))
+	if err != nil {
+		return c.String(http.StatusUnprocessableEntity, "Invalid Triage Status.")
+	}
+
+	updated, err := h.postings.UpdateTriageStatus(c.Request().Context(), user.ID, c.Param("id"), targetStatus)
+	if err != nil {
+		if errors.Is(err, jobposting.ErrNotFound) {
+			return render(c, http.StatusNotFound, views.JobPostingNotFoundPage(
+				user,
+				csrfTokenFromContext(c),
+				"The requested Job Posting could not be found.",
+			))
+		}
+		return err
+	}
+
+	filter := views.InboxFilter{
+		Status:    parseTriageStatusOrDefault(c.FormValue("current_status")),
+		CompanyID: strings.TrimSpace(c.FormValue("company_id")),
+		Query:     strings.TrimSpace(c.FormValue("q")),
+		Page:      parsePositiveInt(c.FormValue("page"), 1),
+	}
+	source := views.ParseTriageSource(c.FormValue("source"))
+	previewID := strings.TrimSpace(c.FormValue("preview_id"))
+	csrfToken := csrfTokenFromContext(c)
+	msg := triageStatusMessage(updated)
+
+	if !isHTMXRequest(c) {
+		if source == views.TriageSourceDetail {
+			return redirect(c, "/postings/"+updated.ID)
+		}
+		return redirect(c, filter.URL())
+	}
+
+	if source == views.TriageSourceDetail || c.Request().Header.Get("HX-Target") == "posting-detail-triage" {
+		return render(c, http.StatusOK, views.JobPostingDetailTriageBar(updated, csrfToken, msg))
+	}
+
+	counts, err := h.postings.CountByTriageStatus(c.Request().Context(), user.ID, filter.CompanyID, filter.Query)
+	if err != nil {
+		return err
+	}
+
+	// Re-render the list column OOB whenever triage empties the active tab, restores a card back
+	// into the active tab from the preview panel, or affects pagination boundaries.
+	activeCount := counts.For(filter.Status)
+	needsListRefresh := activeCount == 0 ||
+		(source == views.TriageSourcePreview && updated.TriageStatus == filter.Status) ||
+		filter.Page > 1 ||
+		activeCount >= jobposting.DefaultInboxPageSize
+
+	var refreshedPage *jobposting.InboxPage
+	if needsListRefresh {
+		pageData, listErr := h.postings.ListInbox(c.Request().Context(), user.ID, jobposting.ListFilter{
+			Status:    filter.Status,
+			CompanyID: filter.CompanyID,
+			Query:     filter.Query,
+			Page:      filter.Page,
+		})
+		if listErr != nil {
+			return listErr
+		}
+		counts = pageData.Counts
+		filter.Page = pageData.Page
+		refreshedPage = &pageData
+	}
+
+	return render(c, http.StatusOK, views.JobPostingTriageHTMXResponse(views.JobPostingTriageResponseData{
+		Posting:       updated,
+		Filter:        filter,
+		Counts:        counts,
+		RefreshedPage: refreshedPage,
+		Source:        source,
+		SyncPreview:   source != views.TriageSourcePreview && previewID == updated.ID,
+		StatusMessage: msg,
+		CSRFToken:     csrfToken,
+	}))
 }
 
 func (h *jobPostingHandlers) showNew(c *echo.Context) error {
@@ -149,5 +306,24 @@ func mapJobPostingError(err error) (status int, msg string, field string) {
 		return http.StatusUnprocessableEntity, "External URL must start with http:// or https:// and include a valid host.", "external_url"
 	default:
 		return http.StatusInternalServerError, "", ""
+	}
+}
+
+func parseTriageStatusOrDefault(raw string) jobposting.TriageStatus {
+	status, err := jobposting.ParseTriageStatus(raw)
+	if err != nil {
+		return jobposting.StatusNew
+	}
+	return status
+}
+
+func triageStatusMessage(posting jobposting.JobPosting) string {
+	switch posting.TriageStatus {
+	case jobposting.StatusSaved:
+		return fmt.Sprintf("Saved %q.", posting.Title)
+	case jobposting.StatusDismissed:
+		return fmt.Sprintf("Dismissed %q.", posting.Title)
+	default:
+		return fmt.Sprintf("Restored %q to Inbox.", posting.Title)
 	}
 }

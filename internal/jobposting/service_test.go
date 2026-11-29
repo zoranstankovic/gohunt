@@ -231,6 +231,69 @@ func (m *memoryPostingStore) ListByCompany(_ context.Context, userID, companyID 
 	return out, nil
 }
 
+func matchesPostingFilter(p jobposting.JobPosting, userID, companyID, query string) bool {
+	if p.UserID != userID {
+		return false
+	}
+	if companyID != "" && p.CompanyID != companyID {
+		return false
+	}
+	if query != "" {
+		q := strings.ToLower(query)
+		if !strings.Contains(strings.ToLower(p.Title), q) &&
+			!strings.Contains(strings.ToLower(p.CompanyName), q) &&
+			!strings.Contains(strings.ToLower(p.Location), q) &&
+			!strings.Contains(strings.ToLower(p.Description), q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *memoryPostingStore) ListFiltered(_ context.Context, userID string, filter jobposting.ListFilter) ([]jobposting.JobPosting, error) {
+	var matched []jobposting.JobPosting
+	for _, id := range m.order {
+		p := m.postings[id]
+		if p.TriageStatus != filter.Status {
+			continue
+		}
+		if matchesPostingFilter(p, userID, filter.CompanyID, filter.Query) {
+			matched = append(matched, p)
+		}
+	}
+	start := (filter.Page - 1) * filter.PageSize
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(matched) {
+		return []jobposting.JobPosting{}, nil
+	}
+	end := start + filter.PageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[start:end], nil
+}
+
+func (m *memoryPostingStore) CountByTriageStatus(_ context.Context, userID, companyID, query string) (jobposting.TriageCounts, error) {
+	var counts jobposting.TriageCounts
+	for _, id := range m.order {
+		p := m.postings[id]
+		if !matchesPostingFilter(p, userID, companyID, query) {
+			continue
+		}
+		switch p.TriageStatus {
+		case jobposting.StatusSaved:
+			counts.Saved++
+		case jobposting.StatusDismissed:
+			counts.Dismissed++
+		default:
+			counts.New++
+		}
+	}
+	return counts, nil
+}
+
 func (m *memoryPostingStore) ListImportedExternalIDs(_ context.Context, userID, source string, externalIDs []string) (map[string]string, error) {
 	want := make(map[string]struct{}, len(externalIDs))
 	for _, id := range externalIDs {
@@ -245,6 +308,17 @@ func (m *memoryPostingStore) ListImportedExternalIDs(_ context.Context, userID, 
 		}
 	}
 	return out, nil
+}
+
+func (m *memoryPostingStore) UpdateTriageStatus(_ context.Context, userID, id string, status jobposting.TriageStatus) (jobposting.JobPosting, error) {
+	p, ok := m.postings[id]
+	if !ok || p.UserID != userID {
+		return jobposting.JobPosting{}, jobposting.ErrNotFound
+	}
+	p.TriageStatus = status
+	p.UpdatedAt = time.Now().UTC()
+	m.postings[id] = p
+	return p, nil
 }
 
 type stubJobSource struct {
@@ -510,5 +584,208 @@ func TestService_CreateManualValidatesLinksExistingOrNewCompanyAndIsolatesUsers(
 	}
 	if len(user2List) != 0 {
 		t.Errorf("expected 0 postings for user-2, got %d", len(user2List))
+	}
+}
+
+func TestService_UpdateTriageStatusValidatesTransitionsAndIsolatesUsers(t *testing.T) {
+	ctx := context.Background()
+	companySvc := newMemoryCompanyService()
+	postingStore := newMemoryPostingStore()
+	svc := jobposting.NewService(postingStore, companySvc, nil)
+
+	posting, err := svc.CreateManual(ctx, "user-1", jobposting.ManualInput{
+		NewCompanyName: "Acme GmbH",
+		Title:          "Backend Go Developer",
+		Description:    "Build Go services.",
+	})
+	if err != nil {
+		t.Fatalf("seed posting: %v", err)
+	}
+
+	// Rejects invalid TriageStatus
+	if _, err := svc.UpdateTriageStatus(ctx, "user-1", posting.ID, jobposting.TriageStatus("archived")); !errors.Is(err, jobposting.ErrInvalidTriageStatus) {
+		t.Errorf("expected ErrInvalidTriageStatus for unknown status, got %v", err)
+	}
+
+	// Transitions New -> Saved -> Dismissed -> New (Restore to Inbox)
+	saved, err := svc.UpdateTriageStatus(ctx, "user-1", posting.ID, jobposting.StatusSaved)
+	if err != nil {
+		t.Fatalf("transition to Saved failed: %v", err)
+	}
+	if saved.TriageStatus != jobposting.StatusSaved {
+		t.Errorf("expected TriageStatus=saved, got %q", saved.TriageStatus)
+	}
+
+	dismissed, err := svc.UpdateTriageStatus(ctx, "user-1", posting.ID, jobposting.StatusDismissed)
+	if err != nil {
+		t.Fatalf("transition to Dismissed failed: %v", err)
+	}
+	if dismissed.TriageStatus != jobposting.StatusDismissed {
+		t.Errorf("expected TriageStatus=dismissed, got %q", dismissed.TriageStatus)
+	}
+
+	restored, err := svc.UpdateTriageStatus(ctx, "user-1", posting.ID, jobposting.StatusNew)
+	if err != nil {
+		t.Fatalf("restore to New failed: %v", err)
+	}
+	if restored.TriageStatus != jobposting.StatusNew {
+		t.Errorf("expected TriageStatus=new after restore, got %q", restored.TriageStatus)
+	}
+
+	// Cross-User isolation: user-2 cannot update user-1's Job Posting
+	if _, err := svc.UpdateTriageStatus(ctx, "user-2", posting.ID, jobposting.StatusDismissed); !errors.Is(err, jobposting.ErrNotFound) {
+		t.Errorf("expected ErrNotFound when user-2 updates user-1's posting, got %v", err)
+	}
+
+	// Verify posting remained New after user-2's rejected attempt
+	got, err := svc.Get(ctx, "user-1", posting.ID)
+	if err != nil {
+		t.Fatalf("Get after cross-user attempt: %v", err)
+	}
+	if got.TriageStatus != jobposting.StatusNew {
+		t.Errorf("expected user-1 posting to remain new, got %q", got.TriageStatus)
+	}
+}
+
+func TestService_ListInboxDefaultsToNewFiltersCountsPaginatesAndIsolatesUsers(t *testing.T) {
+	ctx := context.Background()
+	companySvc := newMemoryCompanyService()
+	postingStore := newMemoryPostingStore()
+	svc := jobposting.NewService(postingStore, companySvc, nil)
+
+	acme, err := companySvc.Create(ctx, "user-1", company.Input{Name: "Acme GmbH"})
+	if err != nil {
+		t.Fatalf("seed acme: %v", err)
+	}
+	beta, err := companySvc.Create(ctx, "user-1", company.Input{Name: "Beta Cloud AG"})
+	if err != nil {
+		t.Fatalf("seed beta: %v", err)
+	}
+
+	p1, err := svc.CreateManual(ctx, "user-1", jobposting.ManualInput{
+		CompanyID:   acme.ID,
+		Title:       "Go Backend Engineer",
+		Location:    "Berlin",
+		Description: "Build Postgres and HTMX web applications.",
+	})
+	if err != nil {
+		t.Fatalf("seed p1: %v", err)
+	}
+	p2, err := svc.CreateManual(ctx, "user-1", jobposting.ManualInput{
+		CompanyID:   acme.ID,
+		Title:       "Platform Engineer",
+		Location:    "Munich",
+		Description: "Kubernetes and Go infrastructure.",
+	})
+	if err != nil {
+		t.Fatalf("seed p2: %v", err)
+	}
+	p3, err := svc.CreateManual(ctx, "user-1", jobposting.ManualInput{
+		CompanyID:   beta.ID,
+		Title:       "Frontend Developer",
+		Location:    "Hamburg",
+		Description: "TypeScript and CSS design systems.",
+	})
+	if err != nil {
+		t.Fatalf("seed p3: %v", err)
+	}
+	p4, err := svc.CreateManual(ctx, "user-1", jobposting.ManualInput{
+		CompanyID:   beta.ID,
+		Title:       "Data Engineer",
+		Location:    "Berlin",
+		Description: "SQL pipelines in Postgres.",
+	})
+	if err != nil {
+		t.Fatalf("seed p4: %v", err)
+	}
+
+	// Move p2 -> Saved, p3 -> Dismissed; p1 and p4 remain New
+	if _, err := svc.UpdateTriageStatus(ctx, "user-1", p2.ID, jobposting.StatusSaved); err != nil {
+		t.Fatalf("save p2: %v", err)
+	}
+	if _, err := svc.UpdateTriageStatus(ctx, "user-1", p3.ID, jobposting.StatusDismissed); err != nil {
+		t.Fatalf("dismiss p3: %v", err)
+	}
+
+	// Empty status defaults to New and returns live counts across all Triage Statuses
+	inboxNew, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{})
+	if err != nil {
+		t.Fatalf("ListInbox default failed: %v", err)
+	}
+	if inboxNew.Status != jobposting.StatusNew {
+		t.Errorf("expected default Status=new, got %q", inboxNew.Status)
+	}
+	if inboxNew.Counts.New != 2 || inboxNew.Counts.Saved != 1 || inboxNew.Counts.Dismissed != 1 {
+		t.Errorf("expected counts {2,1,1}, got %+v", inboxNew.Counts)
+	}
+	if len(inboxNew.Postings) != 2 || inboxNew.TotalCount != 2 || inboxNew.TotalPages != 1 || inboxNew.Page != 1 {
+		t.Errorf("unexpected default New page: len=%d total=%d pages=%d page=%d", len(inboxNew.Postings), inboxNew.TotalCount, inboxNew.TotalPages, inboxNew.Page)
+	}
+	if inboxNew.Postings[0].ID != p4.ID || inboxNew.Postings[1].ID != p1.ID {
+		t.Errorf("expected newest-first [p4, p1], got [%s, %s]", inboxNew.Postings[0].ID, inboxNew.Postings[1].ID)
+	}
+
+	// Invalid status returns ErrInvalidTriageStatus
+	if _, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{Status: "invalid"}); !errors.Is(err, jobposting.ErrInvalidTriageStatus) {
+		t.Errorf("expected ErrInvalidTriageStatus, got %v", err)
+	}
+
+	// Filter by Saved tab
+	inboxSaved, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{Status: jobposting.StatusSaved})
+	if err != nil {
+		t.Fatalf("ListInbox Saved failed: %v", err)
+	}
+	if len(inboxSaved.Postings) != 1 || inboxSaved.Postings[0].ID != p2.ID {
+		t.Errorf("expected [p2] under Saved, got %+v", inboxSaved.Postings)
+	}
+
+	// Filter by Dismissed tab
+	inboxDismissed, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{Status: jobposting.StatusDismissed})
+	if err != nil {
+		t.Fatalf("ListInbox Dismissed failed: %v", err)
+	}
+	if len(inboxDismissed.Postings) != 1 || inboxDismissed.Postings[0].ID != p3.ID {
+		t.Errorf("expected [p3] under Dismissed, got %+v", inboxDismissed.Postings)
+	}
+
+	// Filter by CompanyID + keyword search (matches description/title)
+	filtered, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{
+		Status:    jobposting.StatusNew,
+		CompanyID: acme.ID,
+		Query:     "postgres",
+	})
+	if err != nil {
+		t.Fatalf("ListInbox filtered failed: %v", err)
+	}
+	if len(filtered.Postings) != 1 || filtered.Postings[0].ID != p1.ID {
+		t.Errorf("expected [p1] for acme+postgres, got %+v", filtered.Postings)
+	}
+	if filtered.Counts.New != 1 || filtered.Counts.Saved != 0 || filtered.Counts.Dismissed != 0 {
+		t.Errorf("expected filtered counts {1,0,0}, got %+v", filtered.Counts)
+	}
+
+	// Pagination across 2 New postings with PageSize=1
+	page1, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{Status: jobposting.StatusNew, Page: 1, PageSize: 1})
+	if err != nil {
+		t.Fatalf("ListInbox page 1 failed: %v", err)
+	}
+	if len(page1.Postings) != 1 || page1.Postings[0].ID != p4.ID || page1.TotalPages != 2 || page1.TotalCount != 2 {
+		t.Errorf("unexpected page 1: %+v", page1)
+	}
+	page2, err := svc.ListInbox(ctx, "user-1", jobposting.ListFilter{Status: jobposting.StatusNew, Page: 2, PageSize: 1})
+	if err != nil {
+		t.Fatalf("ListInbox page 2 failed: %v", err)
+	}
+	if len(page2.Postings) != 1 || page2.Postings[0].ID != p1.ID || page2.Page != 2 {
+		t.Errorf("unexpected page 2: %+v", page2)
+	}
+
+	// Per-User isolation: user-2 sees zero postings and zero counts
+	user2Inbox, err := svc.ListInbox(ctx, "user-2", jobposting.ListFilter{})
+	if err != nil {
+		t.Fatalf("ListInbox user-2 failed: %v", err)
+	}
+	if len(user2Inbox.Postings) != 0 || user2Inbox.Counts.New != 0 || user2Inbox.Counts.Saved != 0 || user2Inbox.Counts.Dismissed != 0 {
+		t.Errorf("expected empty inbox for user-2, got %+v", user2Inbox)
 	}
 }

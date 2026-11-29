@@ -11,6 +11,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countJobPostingsByTriageStatus = `-- name: CountJobPostingsByTriageStatus :one
+SELECT
+    COUNT(*) FILTER (WHERE jp.triage_status = 'new')::bigint AS new_count,
+    COUNT(*) FILTER (WHERE jp.triage_status = 'saved')::bigint AS saved_count,
+    COUNT(*) FILTER (WHERE jp.triage_status = 'dismissed')::bigint AS dismissed_count
+FROM job_postings jp
+JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
+WHERE jp.user_id = $1
+  AND ($2::uuid IS NULL OR jp.company_id = $2::uuid)
+  AND (
+      $3::text IS NULL
+      OR jp.title ILIKE '%' || $3::text || '%' ESCAPE '\'
+      OR c.name ILIKE '%' || $3::text || '%' ESCAPE '\'
+      OR COALESCE(jp.location, '') ILIKE '%' || $3::text || '%' ESCAPE '\'
+      OR jp.description ILIKE '%' || $3::text || '%' ESCAPE '\'
+  )
+`
+
+type CountJobPostingsByTriageStatusParams struct {
+	UserID    pgtype.UUID `json:"user_id"`
+	CompanyID pgtype.UUID `json:"company_id"`
+	Query     pgtype.Text `json:"query"`
+}
+
+type CountJobPostingsByTriageStatusRow struct {
+	NewCount       int64 `json:"new_count"`
+	SavedCount     int64 `json:"saved_count"`
+	DismissedCount int64 `json:"dismissed_count"`
+}
+
+func (q *Queries) CountJobPostingsByTriageStatus(ctx context.Context, arg CountJobPostingsByTriageStatusParams) (CountJobPostingsByTriageStatusRow, error) {
+	row := q.db.QueryRow(ctx, countJobPostingsByTriageStatus, arg.UserID, arg.CompanyID, arg.Query)
+	var i CountJobPostingsByTriageStatusRow
+	err := row.Scan(&i.NewCount, &i.SavedCount, &i.DismissedCount)
+	return i, err
+}
+
 const createManualJobPosting = `-- name: CreateManualJobPosting :one
 INSERT INTO job_postings (
     user_id,
@@ -359,4 +396,127 @@ func (q *Queries) ListJobPostingsByUser(ctx context.Context, userID pgtype.UUID)
 		return nil, err
 	}
 	return items, nil
+}
+
+const listJobPostingsFiltered = `-- name: ListJobPostingsFiltered :many
+SELECT
+    jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at,
+    c.name AS company_name
+FROM job_postings jp
+JOIN companies c ON c.id = jp.company_id AND c.user_id = jp.user_id
+WHERE jp.user_id = $1
+  AND jp.triage_status = $2
+  AND ($3::uuid IS NULL OR jp.company_id = $3::uuid)
+  AND (
+      $4::text IS NULL
+      OR jp.title ILIKE '%' || $4::text || '%' ESCAPE '\'
+      OR c.name ILIKE '%' || $4::text || '%' ESCAPE '\'
+      OR COALESCE(jp.location, '') ILIKE '%' || $4::text || '%' ESCAPE '\'
+      OR jp.description ILIKE '%' || $4::text || '%' ESCAPE '\'
+  )
+ORDER BY jp.imported_at DESC, jp.id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListJobPostingsFilteredParams struct {
+	UserID       pgtype.UUID `json:"user_id"`
+	TriageStatus string      `json:"triage_status"`
+	CompanyID    pgtype.UUID `json:"company_id"`
+	Query        pgtype.Text `json:"query"`
+	PageOffset   int32       `json:"page_offset"`
+	PageLimit    int32       `json:"page_limit"`
+}
+
+type ListJobPostingsFilteredRow struct {
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
+}
+
+func (q *Queries) ListJobPostingsFiltered(ctx context.Context, arg ListJobPostingsFilteredParams) ([]ListJobPostingsFilteredRow, error) {
+	rows, err := q.db.Query(ctx, listJobPostingsFiltered,
+		arg.UserID,
+		arg.TriageStatus,
+		arg.CompanyID,
+		arg.Query,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobPostingsFilteredRow{}
+	for rows.Next() {
+		var i ListJobPostingsFilteredRow
+		if err := rows.Scan(
+			&i.JobPosting.ID,
+			&i.JobPosting.UserID,
+			&i.JobPosting.CompanyID,
+			&i.JobPosting.Source,
+			&i.JobPosting.ExternalID,
+			&i.JobPosting.Title,
+			&i.JobPosting.Location,
+			&i.JobPosting.Description,
+			&i.JobPosting.ExternalUrl,
+			&i.JobPosting.TriageStatus,
+			&i.JobPosting.PublishedAt,
+			&i.JobPosting.ImportedAt,
+			&i.JobPosting.CreatedAt,
+			&i.JobPosting.UpdatedAt,
+			&i.CompanyName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateJobPostingTriageStatus = `-- name: UpdateJobPostingTriageStatus :one
+UPDATE job_postings jp
+SET triage_status = $1,
+    updated_at = NOW()
+FROM companies c
+WHERE jp.id = $2
+  AND jp.user_id = $3
+  AND c.id = jp.company_id
+  AND c.user_id = jp.user_id
+RETURNING jp.id, jp.user_id, jp.company_id, jp.source, jp.external_id, jp.title, jp.location, jp.description, jp.external_url, jp.triage_status, jp.published_at, jp.imported_at, jp.created_at, jp.updated_at, c.name AS company_name
+`
+
+type UpdateJobPostingTriageStatusParams struct {
+	TriageStatus string      `json:"triage_status"`
+	ID           pgtype.UUID `json:"id"`
+	UserID       pgtype.UUID `json:"user_id"`
+}
+
+type UpdateJobPostingTriageStatusRow struct {
+	JobPosting  JobPosting `json:"job_posting"`
+	CompanyName string     `json:"company_name"`
+}
+
+func (q *Queries) UpdateJobPostingTriageStatus(ctx context.Context, arg UpdateJobPostingTriageStatusParams) (UpdateJobPostingTriageStatusRow, error) {
+	row := q.db.QueryRow(ctx, updateJobPostingTriageStatus, arg.TriageStatus, arg.ID, arg.UserID)
+	var i UpdateJobPostingTriageStatusRow
+	err := row.Scan(
+		&i.JobPosting.ID,
+		&i.JobPosting.UserID,
+		&i.JobPosting.CompanyID,
+		&i.JobPosting.Source,
+		&i.JobPosting.ExternalID,
+		&i.JobPosting.Title,
+		&i.JobPosting.Location,
+		&i.JobPosting.Description,
+		&i.JobPosting.ExternalUrl,
+		&i.JobPosting.TriageStatus,
+		&i.JobPosting.PublishedAt,
+		&i.JobPosting.ImportedAt,
+		&i.JobPosting.CreatedAt,
+		&i.JobPosting.UpdatedAt,
+		&i.CompanyName,
+	)
+	return i, err
 }
