@@ -7,6 +7,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/labstack/echo/v5"
 
+	"github.com/zoranstankovic/gohunt/internal/application"
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
@@ -14,8 +15,9 @@ import (
 )
 
 type companyHandlers struct {
-	companies   CompanyService
-	jobPostings JobPostingService
+	companies    CompanyService
+	jobPostings  JobPostingService
+	applications ApplicationService
 }
 
 func (h *companyHandlers) list(c *echo.Context) error {
@@ -82,7 +84,14 @@ func (h *companyHandlers) show(c *echo.Context) error {
 			return err
 		}
 	}
-	return render(c, http.StatusOK, views.CompanyDetailPage(user, co, postings, csrfTokenFromContext(c)))
+	var apps []application.Application
+	if h.applications != nil {
+		apps, err = h.applications.ListByCompany(c.Request().Context(), user.ID, co.ID)
+		if err != nil {
+			return err
+		}
+	}
+	return render(c, http.StatusOK, views.CompanyDetailPage(user, co, postings, apps, csrfTokenFromContext(c)))
 }
 
 func (h *companyHandlers) showEdit(c *echo.Context) error {

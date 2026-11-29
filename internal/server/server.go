@@ -9,6 +9,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
 
+	"github.com/zoranstankovic/gohunt/internal/application"
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
@@ -68,12 +69,25 @@ type SavedSearchSyncer interface {
 	SyncNow(ctx context.Context, userID, searchID string) (workersync.Summary, error)
 }
 
+// ApplicationService defines per-User Application pipeline and Status History operations used by HTTP handlers.
+type ApplicationService interface {
+	Create(ctx context.Context, userID string, input application.CreateInput) (application.Application, error)
+	Get(ctx context.Context, userID, id string) (application.Detail, error)
+	GetByJobPosting(ctx context.Context, userID, jobPostingID string) (application.Application, error)
+	List(ctx context.Context, userID string, filter application.ListFilter) (application.ListResult, error)
+	CountByStage(ctx context.Context, userID, query string) (application.StageCounts, error)
+	ListByCompany(ctx context.Context, userID, companyID string) ([]application.Application, error)
+	TransitionStage(ctx context.Context, userID, id string, toStage application.Stage, note string) (application.Application, application.StatusHistoryEntry, error)
+	UpdateDetails(ctx context.Context, userID, id string, input application.UpdateDetailsInput) (application.Application, error)
+}
+
 // Dependencies holds the collaborators and configuration needed to construct the HTTP server.
 type Dependencies struct {
 	Pinger        DBPinger
 	Auth          AuthService
 	Companies     CompanyService
 	JobPostings   JobPostingService
+	Applications  ApplicationService
 	SavedSearches SavedSearchService
 	Syncer        SavedSearchSyncer
 	StaticFS      fs.FS
@@ -116,8 +130,9 @@ func New(deps Dependencies) *echo.Echo {
 
 	if deps.Companies != nil {
 		ch := &companyHandlers{
-			companies:   deps.Companies,
-			jobPostings: deps.JobPostings,
+			companies:    deps.Companies,
+			jobPostings:  deps.JobPostings,
+			applications: deps.Applications,
 		}
 		protected.GET("/companies", ch.list)
 		protected.GET("/companies/new", ch.showNew)
@@ -135,8 +150,9 @@ func New(deps Dependencies) *echo.Echo {
 		protected.POST("/search/import", sh.importPosting)
 
 		jh := &jobPostingHandlers{
-			postings:  deps.JobPostings,
-			companies: deps.Companies,
+			postings:     deps.JobPostings,
+			companies:    deps.Companies,
+			applications: deps.Applications,
 		}
 		protected.GET("/postings", jh.list)
 		protected.GET("/postings/new", jh.showNew)
@@ -144,6 +160,20 @@ func New(deps Dependencies) *echo.Echo {
 		protected.GET("/postings/:id", jh.show)
 		protected.GET("/postings/:id/preview", jh.preview)
 		protected.POST("/postings/:id/triage", jh.triage)
+	}
+
+	if deps.Applications != nil {
+		apph := &applicationHandlers{
+			applications: deps.Applications,
+			companies:    deps.Companies,
+			postings:     deps.JobPostings,
+		}
+		protected.GET("/applications", apph.list)
+		protected.GET("/applications/new", apph.showNew)
+		protected.POST("/applications", apph.create)
+		protected.GET("/applications/:id", apph.show)
+		protected.POST("/applications/:id", apph.updateDetails)
+		protected.POST("/applications/:id/stage", apph.transitionStage)
 	}
 
 	if deps.SavedSearches != nil {

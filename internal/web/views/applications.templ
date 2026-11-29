@@ -1,0 +1,993 @@
+package views
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/zoranstankovic/gohunt/internal/application"
+	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/company"
+	"github.com/zoranstankovic/gohunt/internal/jobposting"
+)
+
+// ApplicationStageSource identifies the UI surface initiating an Application Stage transition.
+type ApplicationStageSource string
+
+const (
+	ApplicationStageSourceRow    ApplicationStageSource = "row"
+	ApplicationStageSourceDetail ApplicationStageSource = "detail"
+)
+
+// ParseApplicationStageSource normalizes a form source value, defaulting to ApplicationStageSourceRow.
+func ParseApplicationStageSource(raw string) ApplicationStageSource {
+	if ApplicationStageSource(strings.ToLower(strings.TrimSpace(raw))) == ApplicationStageSourceDetail {
+		return ApplicationStageSourceDetail
+	}
+	return ApplicationStageSourceRow
+}
+
+// ApplicationsFilter holds active stage and search query parameters for the Applications list.
+type ApplicationsFilter struct {
+	Stage application.Stage
+	Query string
+}
+
+// HasQuery reports whether a search query is active.
+func (f ApplicationsFilter) HasQuery() bool {
+	return f.Query != ""
+}
+
+// URL builds the canonical /applications URL for this filter state.
+func (f ApplicationsFilter) URL() string {
+	vals := url.Values{}
+	if f.Stage != "" {
+		vals.Set("stage", string(f.Stage))
+	}
+	if f.Query != "" {
+		vals.Set("q", f.Query)
+	}
+	encoded := vals.Encode()
+	if encoded == "" {
+		return "/applications"
+	}
+	return "/applications?" + encoded
+}
+
+// StageURL builds the /applications URL for switching to stage while preserving the active search query.
+func (f ApplicationsFilter) StageURL(stage application.Stage) string {
+	return ApplicationsFilter{Stage: stage, Query: f.Query}.URL()
+}
+
+// ClearURL builds the /applications URL clearing the search query while staying on the active stage filter.
+func (f ApplicationsFilter) ClearURL() string {
+	return ApplicationsFilter{Stage: f.Stage}.URL()
+}
+
+// ApplicationsListViewModel holds display state for the Applications pipeline list page.
+type ApplicationsListViewModel struct {
+	Result         application.ListResult
+	Filter         ApplicationsFilter
+	CSRFToken      string
+	SyncFilterForm bool
+}
+
+// ApplicationRowStageResponseData holds state for HTMX inline stage switcher responses.
+type ApplicationRowStageResponseData struct {
+	Application   application.Application
+	Filter        ApplicationsFilter
+	Counts        application.StageCounts
+	StatusMessage string
+	CSRFToken     string
+}
+
+// ApplicationFormData holds form state for creating an Application (from a Job Posting or unsolicited).
+type ApplicationFormData struct {
+	LinkedPosting  *jobposting.JobPosting
+	Companies      []company.Company
+	CompanyID      string
+	NewCompanyName string
+	RoleTitle      string
+	Stage          application.Stage
+	AppliedAt      string
+	NextStepAt     string
+	Notes          string
+	StatusNote     string
+	Error          string
+	InvalidField   string
+	ExistingAppID  string
+	CancelHref     string
+	CSRFToken      string
+}
+
+// ApplicationDetailsFormData holds editable detail fields on the Application detail page.
+type ApplicationDetailsFormData struct {
+	ApplicationID string
+	AppliedAt     string
+	NextStepAt    string
+	Notes         string
+	Error         string
+	InvalidField  string
+	StatusMessage string
+	CSRFToken     string
+}
+
+func applicationStageBadgeClass(stage application.Stage) string {
+	switch stage {
+	case application.StageWishlist:
+		return "inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+	case application.StageApplied:
+		return "inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700"
+	case application.StageInterviewing:
+		return "inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+	case application.StageOffer:
+		return "inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800"
+	case application.StageRejected:
+		return "inline-flex items-center rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700"
+	case application.StageWithdrawn:
+		return "inline-flex items-center rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-medium text-purple-700"
+	case application.StageGhosted:
+		return "inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-700"
+	default:
+		return "inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+	}
+}
+
+func stageCountID(stage application.Stage) string {
+	if stage == "" {
+		return "stage-count-all"
+	}
+	return "stage-count-" + string(stage)
+}
+
+func applicationsEmptyHeading(stage application.Stage, hasQuery bool) string {
+	if hasQuery {
+		if stage != "" {
+			return fmt.Sprintf("No %s Applications match your search", stage.Label())
+		}
+		return "No Applications match your search"
+	}
+	if stage != "" {
+		return fmt.Sprintf("No Applications in %s", stage.Label())
+	}
+	return "No Applications yet"
+}
+
+func applicationsEmptyDescription(stage application.Stage, hasQuery bool) string {
+	if hasQuery {
+		return "Try a different keyword, clear your search, or switch to another Application Stage."
+	}
+	if stage != "" {
+		return "Move an existing Application into this stage or start a new Application."
+	}
+	return "Start an Application from a Job Posting in your Inbox, or create an unsolicited Application directly for a Company."
+}
+
+templ ApplicationsPage(user auth.User, vm ApplicationsListViewModel) {
+	@Layout("Applications — GoHunt", &user, vm.CSRFToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Applications</h1>
+					<p class="mt-1 text-sm text-slate-600">
+						Track active Applications across every Application Stage with immutable Status History.
+					</p>
+				</div>
+				<a
+					href="/applications/new"
+					class="inline-flex min-h-9 items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+				>
+					New Application
+				</a>
+			</div>
+			<search class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+				<form
+					id="applications-filter-form"
+					method="get"
+					action="/applications"
+					aria-label="Search Applications"
+					hx-get="/applications"
+					hx-target="#applications-workspace"
+					hx-swap="outerHTML"
+					hx-replace-url="true"
+					class="flex flex-col gap-3 sm:flex-row sm:items-end"
+				>
+					<input id="applications-filter-stage" type="hidden" name="stage" value={ string(vm.Filter.Stage) }/>
+					<div class="flex-1">
+						<label for="applications-search-query" class="block text-sm font-medium text-slate-700">
+							Search by role title, Company, or notes
+						</label>
+						<input
+							id="applications-search-query"
+							name="q"
+							type="search"
+							value={ vm.Filter.Query }
+							placeholder="e.g. Backend Engineer, Acme, referral..."
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							enterkeyhint="search"
+							hx-get="/applications"
+							hx-trigger="input changed delay:250ms, search"
+							hx-include="#applications-filter-form"
+							hx-target="#applications-workspace"
+							hx-swap="outerHTML"
+							hx-replace-url="true"
+							class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+						/>
+					</div>
+					<div class="flex items-center gap-2">
+						<button
+							type="submit"
+							class="inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+						>
+							Search
+						</button>
+						@applicationsClearFilterControl(vm.Filter, false)
+					</div>
+				</form>
+			</search>
+			<div id="applications-live-status" role="status" aria-live="polite" class="sr-only"></div>
+			@ApplicationsWorkspace(vm)
+		</div>
+	}
+}
+
+templ applicationsClearFilterControl(filter ApplicationsFilter, outOfBand bool) {
+	<span
+		id="applications-filter-clear"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+	>
+		if filter.HasQuery() {
+			<a
+				href={ templ.SafeURL(filter.ClearURL()) }
+				class="inline-flex min-h-9 items-center justify-center rounded-lg px-3 py-2 text-sm font-medium text-slate-600 underline hover:text-slate-900"
+			>
+				Clear
+			</a>
+		}
+	</span>
+}
+
+templ ApplicationsWorkspace(vm ApplicationsListViewModel) {
+	<div id="applications-workspace" class="space-y-5">
+		if vm.SyncFilterForm {
+			<input id="applications-filter-stage" type="hidden" name="stage" value={ string(vm.Filter.Stage) } hx-swap-oob="true"/>
+			@applicationsClearFilterControl(vm.Filter, true)
+		}
+		<nav aria-label="Application Stage" class="inbox-tabs">
+			@stageFilterPill("", "All", vm.Result.Counts.Total, vm.Filter)
+			for _, st := range application.AllStages {
+				@stageFilterPill(st, st.Label(), vm.Result.Counts.For(st), vm.Filter)
+			}
+		</nav>
+		@applicationsListContainer(vm.Result.Applications, vm.Filter, vm.CSRFToken, false)
+	</div>
+}
+
+templ stageCountBadge(stage application.Stage, count int, outOfBand bool) {
+	<span
+		id={ stageCountID(stage) }
+		if outOfBand {
+			hx-swap-oob="true"
+		}
+		class="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+	>
+		{ strconv.Itoa(count) }
+	</span>
+}
+
+templ stageFilterPill(stage application.Stage, label string, count int, filter ApplicationsFilter) {
+	<a
+		href={ templ.SafeURL(filter.StageURL(stage)) }
+		hx-get={ filter.StageURL(stage) }
+		hx-target="#applications-workspace"
+		hx-swap="outerHTML"
+		hx-push-url="true"
+		if filter.Stage == stage {
+			aria-current="page"
+		}
+		class="inbox-tab inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+	>
+		<span>{ label }</span>
+		@stageCountBadge(stage, count, false)
+	</a>
+}
+
+templ applicationsListContainer(apps []application.Application, filter ApplicationsFilter, csrfToken string, outOfBand bool) {
+	<div
+		id="applications-list-container"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+	>
+		if len(apps) == 0 {
+			<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+				<p class="text-sm font-medium text-slate-900">{ applicationsEmptyHeading(filter.Stage, filter.HasQuery()) }</p>
+				<p class="mt-1 text-sm text-slate-600">{ applicationsEmptyDescription(filter.Stage, filter.HasQuery()) }</p>
+				if !filter.HasQuery() && filter.Stage == "" {
+					<div class="mt-4 flex flex-wrap justify-center gap-3">
+						<a
+							href="/applications/new"
+							class="inline-flex min-h-9 items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+						>
+							New Application
+						</a>
+						<a
+							href="/postings"
+							class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+						>
+							Browse Job Postings
+						</a>
+					</div>
+				}
+			</div>
+		} else {
+			<div
+				tabindex="0"
+				role="region"
+				aria-labelledby="applications-table-caption"
+				class="applications-table-wrapper rounded-xl border border-slate-200 bg-white shadow-sm"
+			>
+				<table class="applications-table w-full text-left text-sm">
+					<caption id="applications-table-caption" class="sr-only">
+						Tracked Applications
+					</caption>
+					<thead class="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+						<tr>
+							<th scope="col" class="px-4 py-3">Role</th>
+							<th scope="col" class="px-4 py-3">Company</th>
+							<th scope="col" class="px-4 py-3">Application Stage</th>
+							<th scope="col" class="px-4 py-3">Dates</th>
+							<th scope="col" class="px-4 py-3 text-right">Details</th>
+						</tr>
+					</thead>
+					<tbody id="applications-table-body" class="divide-y divide-slate-200">
+						for _, app := range apps {
+							@ApplicationRow(app, filter, csrfToken)
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
+}
+
+templ ApplicationRow(app application.Application, filter ApplicationsFilter, csrfToken string) {
+	<tr id={ "application-row-" + app.ID } class="hover:bg-slate-50/60">
+		<th scope="row" class="px-4 py-3 font-medium text-slate-900">
+			<div class="space-y-1">
+				<a href={ templ.SafeURL("/applications/" + app.ID) } class="hover:underline">
+					{ app.RoleTitle }
+				</a>
+				<div>
+					if app.JobPostingID != "" {
+						<span class="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+							From Job Posting
+						</span>
+					} else {
+						<span class="inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+							Unsolicited
+						</span>
+					}
+				</div>
+			</div>
+		</th>
+		<td class="px-4 py-3 text-slate-700">
+			<a href={ templ.SafeURL("/companies/" + app.CompanyID) } class="font-medium text-slate-800 hover:underline">
+				{ app.CompanyName }
+			</a>
+		</td>
+		<td class="px-4 py-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class={ applicationStageBadgeClass(app.Stage) }>
+					{ app.Stage.Label() }
+				</span>
+				<form
+					method="post"
+					action={ templ.SafeURL("/applications/" + app.ID + "/stage") }
+					hx-post={ "/applications/" + app.ID + "/stage" }
+					hx-target={ "#application-row-" + app.ID }
+					hx-swap="outerHTML"
+					hx-disabled-elt="find button"
+					aria-label={ "Change Application Stage for " + app.RoleTitle }
+					class="inline-flex items-center gap-1.5"
+				>
+					<input type="hidden" name="_csrf" value={ csrfToken }/>
+					<input type="hidden" name="source" value={ string(ApplicationStageSourceRow) }/>
+					<input type="hidden" name="current_stage" value={ string(filter.Stage) }/>
+					<input type="hidden" name="q" value={ filter.Query }/>
+					<label for={ "row-stage-" + app.ID } class="sr-only">Application Stage for { app.RoleTitle }</label>
+					<select
+						id={ "row-stage-" + app.ID }
+						name="stage"
+						class="field-input rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+					>
+						for _, st := range application.AllStages {
+							<option value={ string(st) } selected?={ st == app.Stage }>{ st.Label() }</option>
+						}
+					</select>
+					<button
+						type="submit"
+						class="inline-flex min-h-7 items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+					>
+						Update
+					</button>
+				</form>
+			</div>
+		</td>
+		<td class="px-4 py-3 text-xs text-slate-600">
+			<div class="space-y-0.5">
+				if app.AppliedAt != nil {
+					<div>Applied { app.AppliedAt.Format("2006-01-02") }</div>
+				}
+				if app.NextStepAt != nil {
+					<div class="font-medium text-slate-800">Next step { app.NextStepAt.Format("2006-01-02") }</div>
+				}
+				if app.AppliedAt == nil && app.NextStepAt == nil {
+					<span class="text-slate-400">—</span>
+				}
+			</div>
+		</td>
+		<td class="px-4 py-3 text-right">
+			<a
+				href={ templ.SafeURL("/applications/" + app.ID) }
+				class="font-medium text-slate-700 hover:text-slate-900 underline"
+			>
+				Open
+			</a>
+		</td>
+	</tr>
+}
+
+templ ApplicationRowStageHTMXResponse(data ApplicationRowStageResponseData) {
+	if data.Filter.Stage == "" || data.Application.Stage == data.Filter.Stage {
+		@ApplicationRow(data.Application, data.Filter, data.CSRFToken)
+	} else if data.Counts.For(data.Filter.Stage) == 0 {
+		@applicationsListContainer([]application.Application{}, data.Filter, data.CSRFToken, true)
+	}
+	@stageCountBadge("", data.Counts.Total, true)
+	for _, st := range application.AllStages {
+		@stageCountBadge(st, data.Counts.For(st), true)
+	}
+	<div id="applications-live-status" role="status" aria-live="polite" hx-swap-oob="true" class="sr-only">
+		{ data.StatusMessage }
+	</div>
+}
+
+templ ApplicationNewPage(user auth.User, data ApplicationFormData) {
+	@Layout("New Application — GoHunt", &user, data.CSRFToken) {
+		<div class="mx-auto max-w-2xl space-y-6">
+			<div>
+				<a href={ templ.SafeURL(data.CancelHref) } class="text-sm font-medium text-slate-600 hover:text-slate-900">
+					← Back
+				</a>
+				<h1 id="application-form-heading" class="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+					if data.LinkedPosting != nil {
+						Start Application from Job Posting
+					} else {
+						New Unsolicited Application
+					}
+				</h1>
+				<p class="mt-1 text-sm text-slate-600">
+					if data.LinkedPosting != nil {
+						Company and role title are pre-filled from the Job Posting. If the posting is still New, its Triage Status will be moved to Saved.
+					} else {
+						Track an unsolicited Application directly for a target Company.
+					}
+				</p>
+			</div>
+			@ApplicationForm(data)
+		</div>
+	}
+}
+
+templ ApplicationForm(data ApplicationFormData) {
+	<form
+		id="application-form"
+		method="post"
+		action="/applications"
+		hx-post="/applications"
+		hx-target="#application-form"
+		hx-swap="outerHTML"
+		hx-disabled-elt="find button"
+		aria-labelledby="application-form-heading"
+		class="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+	>
+		<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+		if data.Error != "" {
+			<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+				<p>{ data.Error }</p>
+				if data.ExistingAppID != "" {
+					<a
+						href={ templ.SafeURL("/applications/" + data.ExistingAppID) }
+						class="mt-1 inline-block font-medium text-red-900 underline"
+					>
+						Open existing Application →
+					</a>
+				}
+			</div>
+		}
+		if data.LinkedPosting != nil {
+			<input type="hidden" name="job_posting_id" value={ data.LinkedPosting.ID }/>
+			<div class="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1">
+				<div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Linked Job Posting</div>
+				<div class="text-sm font-semibold text-slate-900">{ data.LinkedPosting.Title }</div>
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+					<span class="font-medium text-slate-800">{ data.LinkedPosting.CompanyName }</span>
+					if data.LinkedPosting.Location != "" {
+						<span>{ data.LinkedPosting.Location }</span>
+					}
+					<span>{ formatSourceLabel(data.LinkedPosting.Source) }</span>
+				</div>
+			</div>
+		} else {
+			<fieldset class="space-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+				<legend class="px-1 text-sm font-semibold text-slate-800">
+					Company <span aria-hidden="true" class="text-red-600">*</span>
+				</legend>
+				if len(data.Companies) > 0 {
+					<div>
+						<label for="application-company-id" class="block text-sm font-medium text-slate-700">
+							Select an existing Company
+						</label>
+						<select
+							id="application-company-id"
+							name="company_id"
+							aria-invalid={ boolAttr(data.InvalidField == "company") }
+							class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+						>
+							<option value="">— Choose existing Company —</option>
+							for _, co := range data.Companies {
+								<option value={ co.ID } selected?={ co.ID == data.CompanyID }>{ co.Name }</option>
+							}
+						</select>
+					</div>
+				}
+				<div>
+					<label for="application-new-company" class="block text-sm font-medium text-slate-700">
+						if len(data.Companies) > 0 {
+							Or create a new Company
+						} else {
+							Company name
+						}
+					</label>
+					<p id="application-new-company-hint" class="mt-0.5 text-xs text-slate-500">
+						if len(data.Companies) > 0 {
+							If entered, this creates or matches the Company automatically.
+						} else {
+							A new Company record will be created for this Application.
+						}
+					</p>
+					<input
+						id="application-new-company"
+						name="new_company_name"
+						type="text"
+						value={ data.NewCompanyName }
+						aria-describedby="application-new-company-hint"
+						aria-invalid={ boolAttr(data.InvalidField == "company") }
+						enterkeyhint="next"
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+			</fieldset>
+		}
+		<div>
+			<label for="application-role-title" class="block text-sm font-medium text-slate-700">
+				Role title <span aria-hidden="true" class="text-red-600">*</span>
+			</label>
+			<input
+				id="application-role-title"
+				name="role_title"
+				type="text"
+				required
+				value={ data.RoleTitle }
+				aria-invalid={ boolAttr(data.InvalidField == "role_title") }
+				enterkeyhint="next"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			/>
+		</div>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+			<div>
+				<label for="application-stage" class="block text-sm font-medium text-slate-700">
+					Initial Application Stage
+				</label>
+				<select
+					id="application-stage"
+					name="stage"
+					aria-invalid={ boolAttr(data.InvalidField == "stage") }
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+				>
+					for _, st := range application.AllStages {
+						<option value={ string(st) } selected?={ st == data.Stage }>{ st.Label() }</option>
+					}
+				</select>
+			</div>
+			<div>
+				<label for="application-applied-at" class="block text-sm font-medium text-slate-700">
+					Applied date
+				</label>
+				<input
+					id="application-applied-at"
+					name="applied_at"
+					type="date"
+					value={ data.AppliedAt }
+					aria-invalid={ boolAttr(data.InvalidField == "applied_at") }
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+				/>
+			</div>
+			<div>
+				<label for="application-next-step-at" class="block text-sm font-medium text-slate-700">
+					Next step date
+				</label>
+				<input
+					id="application-next-step-at"
+					name="next_step_at"
+					type="date"
+					value={ data.NextStepAt }
+					aria-invalid={ boolAttr(data.InvalidField == "next_step_at") }
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+				/>
+			</div>
+		</div>
+		<div>
+			<label for="application-status-note" class="block text-sm font-medium text-slate-700">
+				Initial Status History note
+			</label>
+			<p id="application-status-note-hint" class="mt-0.5 text-xs text-slate-500">
+				Optional note recorded on the opening Status History entry.
+			</p>
+			<input
+				id="application-status-note"
+				name="status_note"
+				type="text"
+				value={ data.StatusNote }
+				aria-describedby="application-status-note-hint"
+				placeholder="e.g. Applied via Company careers board"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			/>
+		</div>
+		<div>
+			<label for="application-notes" class="block text-sm font-medium text-slate-700">
+				Notes
+			</label>
+			<textarea
+				id="application-notes"
+				name="notes"
+				rows="4"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			>{ data.Notes }</textarea>
+		</div>
+		<div class="flex items-center justify-end gap-3 pt-2">
+			<a
+				href={ templ.SafeURL(data.CancelHref) }
+				class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+			>
+				Cancel
+			</a>
+			<button
+				type="submit"
+				class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+			>
+				Create Application
+			</button>
+		</div>
+	</form>
+}
+
+templ ApplicationDetailPage(user auth.User, detail application.Detail, detailsForm ApplicationDetailsFormData, csrfToken string) {
+	@Layout(detail.Application.RoleTitle+" — Applications — GoHunt", &user, csrfToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+				<div>
+					<a href="/applications" class="text-sm font-medium text-slate-600 hover:text-slate-900">
+						← Back to Applications
+					</a>
+					<div class="mt-2 flex flex-wrap items-center gap-3">
+						<h1 class="text-2xl font-bold tracking-tight text-slate-900">{ detail.Application.RoleTitle }</h1>
+						@applicationHeaderStageBadge(detail.Application.Stage, false)
+					</div>
+					<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+						<a
+							href={ templ.SafeURL("/companies/" + detail.Application.CompanyID) }
+							class="font-medium text-slate-900 hover:underline"
+						>
+							{ detail.Application.CompanyName }
+						</a>
+						if detail.JobPosting != nil {
+							<a
+								href={ templ.SafeURL("/postings/" + detail.JobPosting.ID) }
+								class="text-xs font-medium text-emerald-700 hover:underline"
+							>
+								View source Job Posting →
+							</a>
+						} else {
+							<span class="inline-flex items-center rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+								Unsolicited Application
+							</span>
+						}
+					</div>
+				</div>
+			</div>
+			<div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+				<div class="space-y-6 lg:col-span-7">
+					@ApplicationDetailStageSection(detail.Application, csrfToken, "")
+					@ApplicationDetailsForm(detailsForm)
+					if detail.JobPosting != nil {
+						<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div>
+									<h2 class="text-base font-semibold text-slate-900">Preserved Job Posting Description</h2>
+									<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+										<span class="font-medium text-slate-700">{ detail.JobPosting.Title }</span>
+										if detail.JobPosting.Location != "" {
+											<span>{ detail.JobPosting.Location }</span>
+										}
+										<span>{ formatSourceLabel(detail.JobPosting.Source) }</span>
+										if detail.JobPosting.PublishedAt != nil {
+											<span>Published { detail.JobPosting.PublishedAt.Format("2006-01-02") }</span>
+										}
+									</div>
+								</div>
+								<div class="flex items-center gap-3 text-xs">
+									<a
+										href={ templ.SafeURL("/postings/" + detail.JobPosting.ID) }
+										class="font-medium text-slate-700 hover:text-slate-900 underline"
+									>
+										Job Posting detail
+									</a>
+									if detail.JobPosting.ExternalURL != "" {
+										<a
+											href={ templ.SafeURL(detail.JobPosting.ExternalURL) }
+											target="_blank"
+											rel="noopener noreferrer"
+											class="font-medium text-emerald-700 hover:underline"
+										>
+											Original ↗
+										</a>
+									}
+								</div>
+							</div>
+							if detail.JobPosting.Description != "" {
+								<div class="whitespace-pre-wrap rounded-lg border border-slate-100 bg-slate-50/60 p-4 text-sm leading-relaxed text-slate-800">
+									{ detail.JobPosting.Description }
+								</div>
+							} else {
+								<p class="text-sm text-slate-400">
+									No description text was stored for this Job Posting.
+								</p>
+							}
+						</section>
+					}
+				</div>
+				<aside class="lg:col-span-5">
+					@ApplicationStatusHistoryPanel(detail.History, false)
+				</aside>
+			</div>
+		</div>
+	}
+}
+
+templ applicationHeaderStageBadge(stage application.Stage, outOfBand bool) {
+	<span
+		id="application-header-stage-badge"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+		class={ applicationStageBadgeClass(stage) }
+	>
+		{ stage.Label() }
+	</span>
+}
+
+templ ApplicationDetailStageSection(app application.Application, csrfToken, statusMessage string) {
+	<section id="application-detail-stage-section" class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<h2 id="stage-transition-heading" class="text-base font-semibold text-slate-900">Application Stage</h2>
+			<span class={ applicationStageBadgeClass(app.Stage) }>
+				{ app.Stage.Label() }
+			</span>
+		</div>
+		if statusMessage != "" {
+			<div role="status" aria-live="polite" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+				{ statusMessage }
+			</div>
+		}
+		<form
+			method="post"
+			action={ templ.SafeURL("/applications/" + app.ID + "/stage") }
+			hx-post={ "/applications/" + app.ID + "/stage" }
+			hx-target="#application-detail-stage-section"
+			hx-swap="outerHTML"
+			hx-disabled-elt="find button"
+			aria-labelledby="stage-transition-heading"
+			class="space-y-4"
+		>
+			<input type="hidden" name="_csrf" value={ csrfToken }/>
+			<input type="hidden" name="source" value={ string(ApplicationStageSourceDetail) }/>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<div>
+					<label for="detail-stage-select" class="block text-sm font-medium text-slate-700">
+						Move to Application Stage
+					</label>
+					<select
+						id="detail-stage-select"
+						name="stage"
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+					>
+						for _, st := range application.AllStages {
+							<option value={ string(st) } selected?={ st == app.Stage }>{ st.Label() }</option>
+						}
+					</select>
+				</div>
+				<div>
+					<label for="detail-stage-note" class="block text-sm font-medium text-slate-700">
+						Status History note (optional)
+					</label>
+					<input
+						id="detail-stage-note"
+						name="note"
+						type="text"
+						placeholder="e.g. Scheduled technical interview"
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+			</div>
+			<div class="flex justify-end">
+				<button
+					type="submit"
+					class="inline-flex min-h-9 items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+				>
+					Update Stage
+				</button>
+			</div>
+		</form>
+	</section>
+}
+
+templ ApplicationDetailsForm(data ApplicationDetailsFormData) {
+	<section
+		id="application-details-form"
+		class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+	>
+		<h2 id="application-details-heading" class="text-base font-semibold text-slate-900">Dates &amp; Notes</h2>
+		if data.Error != "" {
+			<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+				{ data.Error }
+			</div>
+		}
+		if data.StatusMessage != "" {
+			<div role="status" aria-live="polite" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+				{ data.StatusMessage }
+			</div>
+		}
+		<form
+			method="post"
+			action={ templ.SafeURL("/applications/" + data.ApplicationID) }
+			hx-post={ "/applications/" + data.ApplicationID }
+			hx-target="#application-details-form"
+			hx-swap="outerHTML"
+			hx-disabled-elt="find button"
+			aria-labelledby="application-details-heading"
+			class="space-y-4"
+		>
+			<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<div>
+					<label for="detail-applied-at" class="block text-sm font-medium text-slate-700">
+						Applied date
+					</label>
+					<input
+						id="detail-applied-at"
+						name="applied_at"
+						type="date"
+						value={ data.AppliedAt }
+						aria-invalid={ boolAttr(data.InvalidField == "applied_at") }
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+				<div>
+					<label for="detail-next-step-at" class="block text-sm font-medium text-slate-700">
+						Next step date
+					</label>
+					<input
+						id="detail-next-step-at"
+						name="next_step_at"
+						type="date"
+						value={ data.NextStepAt }
+						aria-invalid={ boolAttr(data.InvalidField == "next_step_at") }
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+			</div>
+			<div>
+				<label for="detail-notes" class="block text-sm font-medium text-slate-700">
+					Notes
+				</label>
+				<textarea
+					id="detail-notes"
+					name="notes"
+					rows="5"
+					class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+				>{ data.Notes }</textarea>
+			</div>
+			<div class="flex justify-end">
+				<button
+					type="submit"
+					class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+				>
+					Save details
+				</button>
+			</div>
+		</form>
+	</section>
+}
+
+templ ApplicationStatusHistoryPanel(history []application.StatusHistoryEntry, outOfBand bool) {
+	<section
+		id="application-status-history"
+		if outOfBand {
+			hx-swap-oob="outerHTML"
+		}
+		class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+	>
+		<div>
+			<h2 class="text-base font-semibold text-slate-900">Status History</h2>
+			<p class="mt-0.5 text-xs text-slate-500">
+				Immutable chronological log of every Application Stage change.
+			</p>
+		</div>
+		if len(history) == 0 {
+			<p class="text-sm text-slate-500">No Status History recorded yet.</p>
+		} else {
+			<ol class="relative space-y-4 border-l border-slate-200 pl-4">
+				for _, entry := range history {
+					<li class="relative space-y-1">
+						<span aria-hidden="true" class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-slate-400"></span>
+						<div class="flex flex-wrap items-center gap-1.5 text-xs">
+							if entry.FromStage == "" {
+								<span class="font-medium text-slate-500">Created in</span>
+								<span class={ applicationStageBadgeClass(entry.ToStage) }>{ entry.ToStage.Label() }</span>
+							} else {
+								<span class={ applicationStageBadgeClass(entry.FromStage) }>{ entry.FromStage.Label() }</span>
+								<span aria-hidden="true" class="text-slate-400">→</span>
+								<span class="sr-only">to</span>
+								<span class={ applicationStageBadgeClass(entry.ToStage) }>{ entry.ToStage.Label() }</span>
+							}
+						</div>
+						<time datetime={ entry.ChangedAt.UTC().Format("2006-01-02T15:04:05Z") } class="block text-xs text-slate-500">
+							{ entry.ChangedAt.UTC().Format("2006-01-02 15:04 UTC") }
+						</time>
+						if entry.Note != "" {
+							<p class="rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">{ entry.Note }</p>
+						}
+					</li>
+				}
+			</ol>
+		}
+	</section>
+}
+
+templ ApplicationDetailStageHTMXResponse(detail application.Detail, csrfToken, statusMessage string) {
+	@ApplicationDetailStageSection(detail.Application, csrfToken, statusMessage)
+	@applicationHeaderStageBadge(detail.Application.Stage, true)
+	@ApplicationStatusHistoryPanel(detail.History, true)
+}
+
+templ ApplicationNotFoundPage(user auth.User, csrfToken string, message string) {
+	@Layout("Not Found — GoHunt", &user, csrfToken) {
+		<section class="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+			<h1 class="text-xl font-bold text-slate-900">Not found</h1>
+			<p class="mt-2 text-sm text-slate-600">{ message }</p>
+			<a
+				href="/applications"
+				class="mt-6 inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+			>
+				Back to Applications
+			</a>
+		</section>
+	}
+}

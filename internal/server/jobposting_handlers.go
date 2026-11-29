@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/zoranstankovic/gohunt/internal/application"
 	"github.com/zoranstankovic/gohunt/internal/auth"
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
@@ -16,8 +17,9 @@ import (
 )
 
 type jobPostingHandlers struct {
-	postings  JobPostingService
-	companies CompanyService
+	postings     JobPostingService
+	companies    CompanyService
+	applications ApplicationService
 }
 
 func (h *jobPostingHandlers) list(c *echo.Context) error {
@@ -141,7 +143,11 @@ func (h *jobPostingHandlers) triage(c *echo.Context) error {
 	}
 
 	if source == views.TriageSourceDetail || c.Request().Header.Get("HX-Target") == "posting-detail-triage" {
-		return render(c, http.StatusOK, views.JobPostingDetailTriageBar(updated, csrfToken, msg))
+		existingApp, appErr := h.lookupLinkedApplication(c, user.ID, updated.ID)
+		if appErr != nil {
+			return appErr
+		}
+		return render(c, http.StatusOK, views.JobPostingDetailTriageBar(updated, existingApp, csrfToken, msg))
 	}
 
 	counts, err := h.postings.CountByTriageStatus(c.Request().Context(), user.ID, filter.CompanyID, filter.Query)
@@ -264,7 +270,25 @@ func (h *jobPostingHandlers) show(c *echo.Context) error {
 		}
 		return err
 	}
-	return render(c, http.StatusOK, views.JobPostingDetailPage(user, posting, csrfTokenFromContext(c)))
+	existingApp, err := h.lookupLinkedApplication(c, user.ID, posting.ID)
+	if err != nil {
+		return err
+	}
+	return render(c, http.StatusOK, views.JobPostingDetailPage(user, posting, existingApp, csrfTokenFromContext(c)))
+}
+
+func (h *jobPostingHandlers) lookupLinkedApplication(c *echo.Context, userID, postingID string) (*application.Application, error) {
+	if h.applications == nil {
+		return nil, nil
+	}
+	app, err := h.applications.GetByJobPosting(c.Request().Context(), userID, postingID)
+	if err != nil {
+		if errors.Is(err, application.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &app, nil
 }
 
 func (h *jobPostingHandlers) loadCompanies(c *echo.Context, userID string) ([]company.Company, error) {
