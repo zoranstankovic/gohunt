@@ -13,6 +13,8 @@ import (
 	"github.com/zoranstankovic/gohunt/internal/company"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/jobsource"
+	"github.com/zoranstankovic/gohunt/internal/savedsearch"
+	workersync "github.com/zoranstankovic/gohunt/internal/sync"
 	"github.com/zoranstankovic/gohunt/internal/web/views"
 )
 
@@ -48,12 +50,29 @@ type JobPostingService interface {
 	ListByCompany(ctx context.Context, userID, companyID string) ([]jobposting.JobPosting, error)
 }
 
+// SavedSearchService defines per-User Saved Search CRUD operations used by HTTP handlers.
+type SavedSearchService interface {
+	Create(ctx context.Context, userID string, input savedsearch.Input) (savedsearch.SavedSearch, error)
+	Get(ctx context.Context, userID, id string) (savedsearch.SavedSearch, error)
+	List(ctx context.Context, userID string) ([]savedsearch.SavedSearch, error)
+	Update(ctx context.Context, userID, id string, input savedsearch.Input) (savedsearch.SavedSearch, error)
+	ToggleEnabled(ctx context.Context, userID, id string) (savedsearch.SavedSearch, error)
+	Delete(ctx context.Context, userID, id string) error
+}
+
+// SavedSearchSyncer defines on-demand syncing triggered from HTTP handlers.
+type SavedSearchSyncer interface {
+	SyncNow(ctx context.Context, userID, searchID string) (workersync.Summary, error)
+}
+
 // Dependencies holds the collaborators and configuration needed to construct the HTTP server.
 type Dependencies struct {
 	Pinger        DBPinger
 	Auth          AuthService
 	Companies     CompanyService
 	JobPostings   JobPostingService
+	SavedSearches SavedSearchService
+	Syncer        SavedSearchSyncer
 	StaticFS      fs.FS
 	SecureCookies bool
 }
@@ -120,6 +139,22 @@ func New(deps Dependencies) *echo.Echo {
 		protected.GET("/postings/new", jh.showNew)
 		protected.POST("/postings", jh.create)
 		protected.GET("/postings/:id", jh.show)
+	}
+
+	if deps.SavedSearches != nil {
+		ssh := &savedSearchHandlers{
+			searches: deps.SavedSearches,
+			syncer:   deps.Syncer,
+		}
+		protected.GET("/saved-searches", ssh.list)
+		protected.GET("/saved-searches/new", ssh.showNew)
+		protected.POST("/saved-searches", ssh.create)
+		protected.GET("/saved-searches/:id/edit", ssh.showEdit)
+		protected.POST("/saved-searches/:id", ssh.update)
+		protected.POST("/saved-searches/:id/toggle", ssh.toggle)
+		protected.POST("/saved-searches/:id/sync", ssh.syncNow)
+		protected.DELETE("/saved-searches/:id", ssh.delete)
+		protected.POST("/saved-searches/:id/delete", ssh.delete)
 	}
 
 	return e

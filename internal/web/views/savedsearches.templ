@@ -1,0 +1,519 @@
+package views
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/zoranstankovic/gohunt/internal/auth"
+	"github.com/zoranstankovic/gohunt/internal/savedsearch"
+)
+
+// SavedSearchFormData holds form state for creating or editing a Saved Search.
+type SavedSearchFormData struct {
+	Name                string
+	QueryWas            string
+	QueryWo             string
+	RadiusKm            string
+	ExcludeTemp         bool
+	SyncIntervalMinutes int
+	Enabled             bool
+	Error               string
+	InvalidField        string
+	Action              string
+	SubmitLabel         string
+	CancelHref          string
+	CSRFToken           string
+}
+
+// SavedSearchCardData holds display state for a single Saved Search list card,
+// including transient status messages returned after an HTMX toggle or "Sync now" action.
+type SavedSearchCardData struct {
+	Search        savedsearch.SavedSearch
+	CSRFToken     string
+	StatusMessage string
+	WarningNotice string
+}
+
+type syncIntervalOption struct {
+	Minutes int
+	Label   string
+}
+
+var syncIntervalOptions = []syncIntervalOption{
+	{Minutes: 15, Label: "Every 15 minutes"},
+	{Minutes: 60, Label: "Every hour"},
+	{Minutes: 180, Label: "Every 3 hours"},
+	{Minutes: 360, Label: "Every 6 hours"},
+	{Minutes: 720, Label: "Every 12 hours"},
+	{Minutes: 1440, Label: "Daily (every 24 hours)"},
+}
+
+func formatSyncInterval(minutes int) string {
+	for _, opt := range syncIntervalOptions {
+		if opt.Minutes == minutes {
+			return opt.Label
+		}
+	}
+	if minutes%60 == 0 && minutes >= 60 {
+		return fmt.Sprintf("Every %d hours", minutes/60)
+	}
+	return fmt.Sprintf("Every %d minutes", minutes)
+}
+
+func formatSavedSearchCriteria(s savedsearch.SavedSearch) string {
+	var parts []string
+	if s.QueryWas != "" {
+		parts = append(parts, `Keywords: "`+s.QueryWas+`"`)
+	}
+	if s.QueryWo != "" {
+		loc := s.QueryWo
+		if s.RadiusKm > 0 {
+			loc += fmt.Sprintf(" (+%d km)", s.RadiusKm)
+		}
+		parts = append(parts, "Location: "+loc)
+	}
+	if !s.IncludeTempAgency {
+		parts = append(parts, "Excludes temp agencies")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func intervalInOptions(minutes int) bool {
+	for _, opt := range syncIntervalOptions {
+		if opt.Minutes == minutes {
+			return true
+		}
+	}
+	return false
+}
+
+templ SavedSearchesPage(user auth.User, searches []savedsearch.SavedSearch, csrfToken string) {
+	@Layout("Saved Searches — GoHunt", &user, csrfToken) {
+		<div class="space-y-6">
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div>
+					<h1 class="text-2xl font-bold tracking-tight text-slate-900">Saved Searches</h1>
+					<p class="mt-1 text-sm text-slate-600">
+						Automatically sync Agentur für Arbeit criteria on a schedule and discover new Job Postings without repeating searches.
+					</p>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<a
+						href="/search"
+						class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+					>
+						Live Search
+					</a>
+					<a
+						href="/saved-searches/new"
+						class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+					>
+						New Saved Search
+					</a>
+				</div>
+			</div>
+			@SavedSearchesList(searches, csrfToken)
+		</div>
+	}
+}
+
+templ SavedSearchesList(searches []savedsearch.SavedSearch, csrfToken string) {
+	<div id="saved-searches-list" aria-live="polite" class="space-y-4">
+		if len(searches) == 0 {
+			<div class="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+				<p class="text-sm font-medium text-slate-900">No Saved Searches yet</p>
+				<p class="mt-1 text-sm text-slate-600">
+					Create a Saved Search to let the background worker import matching Job Postings automatically.
+				</p>
+				<a
+					href="/saved-searches/new"
+					class="mt-4 inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+				>
+					Create Saved Search
+				</a>
+			</div>
+		} else {
+			<ul class="space-y-4">
+				for _, s := range searches {
+					@SavedSearchCard(SavedSearchCardData{
+						Search:    s,
+						CSRFToken: csrfToken,
+					})
+				}
+			</ul>
+		}
+	</div>
+}
+
+templ SavedSearchCard(data SavedSearchCardData) {
+	<li
+		id={ "saved-search-card-" + data.Search.ID }
+		class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+	>
+		<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div class="min-w-0 flex-1 space-y-2">
+				<div class="flex flex-wrap items-center gap-2.5">
+					<h2 class="text-base font-semibold text-slate-900">{ data.Search.Name }</h2>
+					if data.Search.Enabled {
+						<span class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+							<span aria-hidden="true">●</span>
+							<span>Active</span>
+						</span>
+					} else {
+						<span class="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+							<span aria-hidden="true">○</span>
+							<span>Paused</span>
+						</span>
+					}
+					<span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+						{ formatSourceLabel(data.Search.Source) }
+					</span>
+				</div>
+				<p class="text-sm text-slate-700">
+					{ formatSavedSearchCriteria(data.Search) }
+				</p>
+				<dl class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
+					<div>
+						<dt class="inline font-medium text-slate-600">Schedule: </dt>
+						<dd class="inline">{ formatSyncInterval(data.Search.SyncIntervalMinutes) }</dd>
+					</div>
+					<div>
+						<dt class="inline font-medium text-slate-600">Last synced: </dt>
+						<dd class="inline">
+							if data.Search.LastSyncedAt != nil {
+								<time datetime={ data.Search.LastSyncedAt.Format("2006-01-02T15:04:05Z07:00") }>
+									{ data.Search.LastSyncedAt.Format("2006-01-02 15:04 UTC") }
+								</time>
+							} else {
+								<span>Never synced</span>
+							}
+						</dd>
+					</div>
+					<div>
+						<dt class="inline font-medium text-slate-600">Next sync: </dt>
+						<dd class="inline">
+							if !data.Search.Enabled {
+								<span>Paused</span>
+							} else if data.Search.NextSyncAt != nil {
+								<time datetime={ data.Search.NextSyncAt.Format("2006-01-02T15:04:05Z07:00") }>
+									{ data.Search.NextSyncAt.Format("2006-01-02 15:04 UTC") }
+								</time>
+							} else {
+								<span>Pending</span>
+							}
+						</dd>
+					</div>
+				</dl>
+				if data.StatusMessage != "" {
+					<div role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+						{ data.StatusMessage }
+					</div>
+				}
+				if data.WarningNotice != "" {
+					<div role="status" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+						{ data.WarningNotice }
+					</div>
+				}
+				if data.Search.LastError != "" {
+					<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+						<span class="font-semibold">Last sync error: </span>
+						<span>{ data.Search.LastError }</span>
+					</div>
+				}
+			</div>
+			<div class="flex flex-wrap items-center gap-2 shrink-0">
+				<form
+					method="post"
+					action={ templ.SafeURL("/saved-searches/" + data.Search.ID + "/sync") }
+					hx-post={ "/saved-searches/" + data.Search.ID + "/sync" }
+					hx-target={ "#saved-search-card-" + data.Search.ID }
+					hx-swap="outerHTML"
+					hx-disabled-elt="find button"
+				>
+					<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+					<button
+						type="submit"
+						class="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+					>
+						<span>Sync now</span>
+						<span class="htmx-indicator items-center">
+							<progress aria-label="Syncing Saved Search" class="loading-spinner loading-spinner-sm loading-spinner-on-dark"></progress>
+						</span>
+					</button>
+				</form>
+				<form
+					method="post"
+					action={ templ.SafeURL("/saved-searches/" + data.Search.ID + "/toggle") }
+					hx-post={ "/saved-searches/" + data.Search.ID + "/toggle" }
+					hx-target={ "#saved-search-card-" + data.Search.ID }
+					hx-swap="outerHTML"
+					hx-disabled-elt="find button"
+				>
+					<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+					<button
+						type="submit"
+						class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+					>
+						if data.Search.Enabled {
+							Pause
+						} else {
+							Enable
+						}
+					</button>
+				</form>
+				<a
+					href={ templ.SafeURL("/saved-searches/" + data.Search.ID + "/edit") }
+					class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+				>
+					Edit
+				</a>
+				<form
+					method="post"
+					action={ templ.SafeURL("/saved-searches/" + data.Search.ID + "/delete") }
+					hx-delete={ "/saved-searches/" + data.Search.ID }
+					hx-target="#saved-searches-list"
+					hx-swap="outerHTML"
+					hx-confirm={ "Delete Saved Search \"" + data.Search.Name + "\"?" }
+				>
+					<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+					<button
+						type="submit"
+						class="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+					>
+						Delete
+					</button>
+				</form>
+			</div>
+		</div>
+	</li>
+}
+
+templ SavedSearchNewPage(user auth.User, data SavedSearchFormData) {
+	@Layout("New Saved Search — GoHunt", &user, data.CSRFToken) {
+		<div class="mx-auto max-w-2xl space-y-6">
+			<div>
+				<a href="/saved-searches" class="text-sm font-medium text-slate-600 hover:text-slate-900">
+					← Back to Saved Searches
+				</a>
+				<h1 id="saved-search-form-heading" class="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+					New Saved Search
+				</h1>
+				<p class="mt-1 text-sm text-slate-600">
+					Configure search criteria for Agentur für Arbeit and how often GoHunt should sync new Job Postings.
+				</p>
+			</div>
+			@SavedSearchForm(data)
+		</div>
+	}
+}
+
+templ SavedSearchEditPage(user auth.User, data SavedSearchFormData) {
+	@Layout("Edit Saved Search — GoHunt", &user, data.CSRFToken) {
+		<div class="mx-auto max-w-2xl space-y-6">
+			<div>
+				<a href={ templ.SafeURL(data.CancelHref) } class="text-sm font-medium text-slate-600 hover:text-slate-900">
+					← Back to Saved Searches
+				</a>
+				<h1 id="saved-search-form-heading" class="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+					Edit Saved Search
+				</h1>
+				<p class="mt-1 text-sm text-slate-600">
+					Update search criteria, sync schedule, or active status.
+				</p>
+			</div>
+			@SavedSearchForm(data)
+		</div>
+	}
+}
+
+templ SavedSearchForm(data SavedSearchFormData) {
+	<form
+		id="saved-search-form"
+		method="post"
+		action={ templ.SafeURL(data.Action) }
+		hx-post={ data.Action }
+		hx-target="#saved-search-form"
+		hx-swap="outerHTML"
+		hx-disabled-elt="find button[type='submit']"
+		aria-labelledby="saved-search-form-heading"
+		class="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+	>
+		<input type="hidden" name="_csrf" value={ data.CSRFToken }/>
+		if data.Error != "" {
+			<div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+				{ data.Error }
+			</div>
+		}
+		<div>
+			<label for="saved-search-name" class="block text-sm font-medium text-slate-700">
+				Name <span aria-hidden="true" class="text-red-600">*</span>
+			</label>
+			<p id="saved-search-name-hint" class="mt-0.5 text-xs text-slate-500">
+				A recognizable label for this Saved Search (e.g. "Go Backend Berlin").
+			</p>
+			<input
+				id="saved-search-name"
+				name="name"
+				type="text"
+				required
+				value={ data.Name }
+				aria-describedby="saved-search-name-hint"
+				aria-invalid={ boolAttr(data.InvalidField == "name") }
+				enterkeyhint="next"
+				class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+			/>
+		</div>
+		<fieldset class="space-y-4 border-t border-slate-100 pt-4">
+			<legend class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+				Search criteria (Agentur für Arbeit)
+			</legend>
+			<p id="saved-search-criteria-hint" class="text-xs text-slate-500">
+				Provide keywords, a location, or both.
+			</p>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<div>
+					<label for="saved-search-was" class="block text-sm font-medium text-slate-700">
+						Keywords / Role
+					</label>
+					<input
+						id="saved-search-was"
+						name="query_was"
+						type="search"
+						value={ data.QueryWas }
+						placeholder="e.g. Go, Backend, Softwareentwickler"
+						aria-describedby="saved-search-criteria-hint"
+						aria-invalid={ boolAttr(data.InvalidField == "criteria") }
+						autocorrect="off"
+						autocapitalize="none"
+						spellcheck="false"
+						enterkeyhint="next"
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+				<div>
+					<label for="saved-search-wo" class="block text-sm font-medium text-slate-700">
+						Location
+					</label>
+					<input
+						id="saved-search-wo"
+						name="query_wo"
+						type="text"
+						value={ data.QueryWo }
+						placeholder="e.g. Berlin, München, 10115"
+						aria-describedby="saved-search-criteria-hint"
+						aria-invalid={ boolAttr(data.InvalidField == "criteria") }
+						autocorrect="off"
+						autocapitalize="none"
+						spellcheck="false"
+						enterkeyhint="next"
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-xs"
+					/>
+				</div>
+			</div>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+				<div>
+					<label for="saved-search-radius" class="block text-sm font-medium text-slate-700">
+						Radius
+					</label>
+					<select
+						id="saved-search-radius"
+						name="radius_km"
+						aria-invalid={ boolAttr(data.InvalidField == "radius_km") }
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+					>
+						<option value="" selected?={ data.RadiusKm == "" || data.RadiusKm == "0" }>Any distance</option>
+						<option value="10" selected?={ data.RadiusKm == "10" }>10 km</option>
+						<option value="25" selected?={ data.RadiusKm == "25" }>25 km</option>
+						<option value="50" selected?={ data.RadiusKm == "50" }>50 km</option>
+						<option value="100" selected?={ data.RadiusKm == "100" }>100 km</option>
+					</select>
+				</div>
+				<div class="flex items-center gap-2 pb-2">
+					<input
+						id="saved-search-exclude-temp"
+						name="exclude_temp"
+						type="checkbox"
+						value="true"
+						checked?={ data.ExcludeTemp }
+						class="h-4 w-4 rounded border-slate-300 accent-slate-900"
+					/>
+					<label for="saved-search-exclude-temp" class="text-sm text-slate-700">
+						Exclude temp agencies (Zeitarbeit)
+					</label>
+				</div>
+			</div>
+		</fieldset>
+		<fieldset class="space-y-4 border-t border-slate-100 pt-4">
+			<legend class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+				Sync schedule
+			</legend>
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+				<div>
+					<label for="saved-search-interval" class="block text-sm font-medium text-slate-700">
+						Sync frequency
+					</label>
+					<select
+						id="saved-search-interval"
+						name="sync_interval_minutes"
+						aria-invalid={ boolAttr(data.InvalidField == "sync_interval_minutes") }
+						class="field-input mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs"
+					>
+						for _, opt := range syncIntervalOptions {
+							<option value={ strconv.Itoa(opt.Minutes) } selected?={ data.SyncIntervalMinutes == opt.Minutes }>
+								{ opt.Label }
+							</option>
+						}
+						if data.SyncIntervalMinutes > 0 && !intervalInOptions(data.SyncIntervalMinutes) {
+							<option value={ strconv.Itoa(data.SyncIntervalMinutes) } selected>
+								{ formatSyncInterval(data.SyncIntervalMinutes) }
+							</option>
+						}
+					</select>
+				</div>
+				<div class="flex items-center gap-2 pb-2">
+					<input
+						id="saved-search-enabled"
+						name="enabled"
+						type="checkbox"
+						value="true"
+						checked?={ data.Enabled }
+						class="h-4 w-4 rounded border-slate-300 accent-slate-900"
+					/>
+					<label for="saved-search-enabled" class="text-sm text-slate-700">
+						Enable automatic background syncing
+					</label>
+				</div>
+			</div>
+		</fieldset>
+		<div class="flex items-center justify-end gap-3 pt-2">
+			<a
+				href={ templ.SafeURL(data.CancelHref) }
+				class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+			>
+				Cancel
+			</a>
+			<button
+				type="submit"
+				class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+			>
+				{ data.SubmitLabel }
+			</button>
+		</div>
+	</form>
+}
+
+templ SavedSearchNotFoundPage(user auth.User, csrfToken string, message string) {
+	@Layout("Not Found — GoHunt", &user, csrfToken) {
+		<section class="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+			<h1 class="text-xl font-bold text-slate-900">Not found</h1>
+			<p class="mt-2 text-sm text-slate-600">{ message }</p>
+			<a
+				href="/saved-searches"
+				class="mt-6 inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+			>
+				Back to Saved Searches
+			</a>
+		</section>
+	}
+}
