@@ -47,6 +47,7 @@ templ Layout(title string, user *auth.User, csrfToken string) {
 						if user != nil {
 							<nav aria-label="Primary" class="flex items-center gap-4 text-sm">
 								<a href="/search" class="font-medium text-slate-700 hover:text-slate-900">Live Search</a>
+								<a href="/saved-searches" class="font-medium text-slate-700 hover:text-slate-900">Saved Searches</a>
 								<a href="/postings" class="font-medium text-slate-700 hover:text-slate-900">Job Postings</a>
 								<a href="/companies" class="font-medium text-slate-700 hover:text-slate-900">Companies</a>
 							</nav>

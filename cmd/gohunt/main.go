@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	gosync "sync"
 	"syscall"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 	"github.com/zoranstankovic/gohunt/internal/db"
 	"github.com/zoranstankovic/gohunt/internal/jobposting"
 	"github.com/zoranstankovic/gohunt/internal/jobsource/arbeitsagentur"
+	"github.com/zoranstankovic/gohunt/internal/savedsearch"
 	"github.com/zoranstankovic/gohunt/internal/server"
+	workersync "github.com/zoranstankovic/gohunt/internal/sync"
 )
 
 func main() {
@@ -57,15 +60,32 @@ func run(logger *slog.Logger) error {
 	aaClient := arbeitsagentur.NewClient()
 	postingStore := jobposting.NewPostgresStore(pool)
 	postingService := jobposting.NewService(postingStore, companyService, aaClient)
+	savedSearchStore := savedsearch.NewPostgresStore(pool)
+	savedSearchService := savedsearch.NewService(savedSearchStore)
+	syncWorker := workersync.NewWorker(savedSearchStore, postingService, workersync.WithLogger(logger))
 
 	e := server.New(server.Dependencies{
 		Pinger:        pool,
 		Auth:          authService,
 		Companies:     companyService,
 		JobPostings:   postingService,
+		SavedSearches: savedSearchService,
+		Syncer:        syncWorker,
 		StaticFS:      os.DirFS("web/static"),
 		SecureCookies: cfg.Env == "production",
 	})
+
+	workerCtx, cancelWorker := context.WithCancel(ctx)
+	var workerWG gosync.WaitGroup
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		syncWorker.Run(workerCtx)
+	}()
+	defer func() {
+		cancelWorker()
+		workerWG.Wait()
+	}()
 
 	sc := echo.StartConfig{
 		Address:         ":" + cfg.Port,

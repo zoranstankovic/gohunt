@@ -39,6 +39,24 @@ type JobPosting struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type SavedSearch struct {
+	ID                  pgtype.UUID        `json:"id"`
+	UserID              pgtype.UUID        `json:"user_id"`
+	Name                string             `json:"name"`
+	Source              string             `json:"source"`
+	QueryWas            string             `json:"query_was"`
+	QueryWo             string             `json:"query_wo"`
+	RadiusKm            pgtype.Int4        `json:"radius_km"`
+	IncludeTempAgency   bool               `json:"include_temp_agency"`
+	SyncIntervalMinutes int32              `json:"sync_interval_minutes"`
+	Enabled             bool               `json:"enabled"`
+	LastSyncedAt        pgtype.Timestamptz `json:"last_synced_at"`
+	NextSyncAt          pgtype.Timestamptz `json:"next_sync_at"`
+	LastError           pgtype.Text        `json:"last_error"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Session struct {
 	ID        pgtype.UUID        `json:"id"`
 	UserID    pgtype.UUID        `json:"user_id"`
